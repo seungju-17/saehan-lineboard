@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays } from '@/lib/shift';
-import { groupColor } from '@/lib/colors';
 import { LEAVE_REASONS } from '@/lib/rules';
 import { dayLong, dayShort, md as mdL, trBody, trFactory, trServer, weekday } from '@/lib/i18n';
 import { useLang } from '@/lib/use-lang';
@@ -21,9 +20,10 @@ type Data = {
   homeFactory?: string;
   error?: string;
 };
-/** 아래 메뉴 3개. 대체 근무 요청은 따로 메뉴를 두지 않고 첫 화면 맨 위에 바로 띄우고, 근태 기록은 첫 화면 맨 아래에 접어 둔다. */
-type Tab = 'work' | 'leave' | 'inbox';
-const isTab = (v: unknown): v is Tab => v === 'work' || v === 'leave' || v === 'inbox';
+/** 아래 메뉴 4개. 「오늘」은 폰 한 장에 오늘 근무와 신청 단추만, 앞으로 2주와 근태 기록은 「근무표」에 따로 둔다.
+ *  대체 근무 요청은 따로 메뉴를 두지 않고 「오늘」 맨 위에 바로 띄운다. */
+type Tab = 'work' | 'schedule' | 'leave' | 'inbox';
+const isTab = (v: unknown): v is Tab => v === 'work' || v === 'schedule' || v === 'leave' || v === 'inbox';
 const WD7 = [0, 1, 2, 3, 4, 5, 6];
 /** 근무 시간은 숫자 대신 말로: 나이 드신 분들이 「06:00–18:00」보다 빨리 읽는다 */
 const HOURS: Record<Shift2, string> = { 주간: '아침 6시 ~ 저녁 6시', 야간: '저녁 6시 ~ 다음 날 아침 6시' };
@@ -56,7 +56,8 @@ const pick = (on: boolean): string => `rounded-xl border-2 font-bold transition-
 /** 아래 메뉴 그림. 글을 잘 못 읽어도(외국인 근무자 포함) 그림으로 메뉴를 찾는다. */
 const svg = (d: React.ReactNode): React.ReactElement => <svg aria-hidden viewBox="0 0 24 24" className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
 const ICON: Record<Tab, React.ReactElement> = {
-  work: svg(<><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>),
+  work: svg(<><path d="M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z" /></>),
+  schedule: svg(<><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>),
   leave: svg(<><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4M9.5 13.5l5 4M14.5 13.5l-5 4" /></>),
   inbox: svg(<><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>),
 };
@@ -77,7 +78,6 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [unOpen, setUnOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [other, setOther] = useState(false);
   /** 보내는 중인 일. 나이 드신 분들이 단추를 두 번 누르는 일이 잦아 같은 신청이 두 번 가지 않게 막는다. */
   const [busy, setBusy] = useState<string | null>(null);
@@ -129,11 +129,10 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   }
   if (!d) return <p className="text-[18px] text-ink-2">{t('불러오는 중…')}</p>;
   if (d.error) return <div className="flex flex-col gap-4"><p className="text-[19px] text-ink">{trServer(lang, d.error)}</p><a href="/login?who=worker" className="h-16 inline-flex items-center justify-center rounded-xl bg-brand text-white text-[20px] font-bold">{t('근무자 로그인')}</a></div>;
-  const gc = groupColor(d.person.grp, d.person.work_type);
   const unread = d.messages.filter((m) => !m.read_at && m.kind !== '요청');
   const pendingLeaves = d.leaves.filter((l) => l.status === '신청').length;
   const tabs: { k: Tab; label: string; badge?: number; icon: React.ReactElement }[] = [
-    { k: 'work', label: t('tab.work'), badge: d.openRequests.length, icon: ICON.work }, { k: 'leave', label: t('tab.leave'), badge: pendingLeaves, icon: ICON.leave }, { k: 'inbox', label: t('tab.inbox'), badge: unread.length, icon: ICON.inbox },
+    { k: 'work', label: t('tab.work'), badge: d.openRequests.length, icon: ICON.work }, { k: 'schedule', label: t('tab.schedule'), icon: ICON.schedule }, { k: 'leave', label: t('tab.leave'), badge: pendingLeaves, icon: ICON.leave }, { k: 'inbox', label: t('tab.inbox'), badge: unread.length, icon: ICON.inbox },
   ];
   const attBy = new Map(d.attendance.map((a) => [a.date, a]));
   const recentAtt = d.attendance.filter((a) => a.date >= addDays(d.today, -62));
@@ -214,7 +213,6 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
     <div className="flex flex-col gap-6 pb-28 text-[18px]">
       <header>
         <h1 className="text-[28px] font-bold leading-tight break-keep">{t('{name}님', { name: d.person.name })}</h1>
-        <p className="mt-1 text-[18px] text-ink-2 flex items-center gap-2"><i className="w-3 h-3 rounded-sm shrink-0" style={{ background: gc.ink }} />{[t(gc.label || d.person.grp), home, d.person.affiliation].filter(Boolean).join(' · ')}</p>
       </header>
       <div role="status" aria-live="polite" className={note ? `rounded-xl px-4 py-4 text-[19px] font-bold ${note.ok ? 'bg-ok-bg text-[#1d7a55]' : 'bg-vac-bg text-[#b42d23]'}` : 'sr-only'}>{note?.text}</div>
 
@@ -263,9 +261,16 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
             </button>
           )}
 
+          <button type="button" onClick={() => go('schedule')} className="h-16 px-5 rounded-xl border-2 border-line bg-white flex items-center justify-between gap-3 text-left text-[19px] font-bold text-ink active:bg-ground">
+            <span>{t('앞으로 2주 근무 보기')}</span><span aria-hidden className="text-brand">›</span>
+          </button>
+        </div>
+      )}
+
+      {tab === 'schedule' && (
+        <div className="flex flex-col gap-7">
           {weekList(t('앞으로 일주일'), ahead.slice(0, 7))}
-          {moreOpen ? weekList(t('그다음 일주일'), ahead.slice(7))
-            : <button type="button" aria-expanded={false} onClick={() => setMoreOpen(true)} className="-mt-3 h-14 rounded-xl border-2 border-line bg-white text-[19px] font-bold text-ink active:bg-ground">{t('그다음 일주일 보기')}</button>}
+          {weekList(t('그다음 일주일'), ahead.slice(7))}
 
           <section aria-labelledby="rec-h" className="flex flex-col gap-3">
             <button type="button" aria-expanded={recOpen} aria-controls="rec-body" onClick={() => setRecOpen((v) => !v)} className="w-full min-h-16 px-5 py-2 rounded-2xl border-2 border-line bg-white flex items-center justify-between gap-3 text-left active:bg-ground">
@@ -421,7 +426,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
       )}
 
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-line pb-[env(safe-area-inset-bottom)]" aria-label={t('근무자 메뉴')}>
-        <div className="mx-auto max-w-md grid grid-cols-3">
+        <div className="mx-auto max-w-md grid grid-cols-4">
           {tabs.map((tb) => (
             <button key={tb.k} type="button" onClick={() => go(tb.k)} aria-current={tab === tb.k ? 'page' : undefined} className={`relative h-[78px] px-1 ${lang === 'ko' ? 'text-[17px]' : 'text-[15px] leading-tight'} font-bold flex flex-col items-center justify-center gap-0.5 ${tab === tb.k ? 'text-brand-2 bg-brand-soft/60' : 'text-ink-2'}`}>
               <i className={`absolute top-0 left-3 right-3 h-1 rounded-b ${tab === tb.k ? 'bg-brand' : 'bg-transparent'}`} />
