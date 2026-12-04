@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays } from '@/lib/shift';
 import { groupColor } from '@/lib/colors';
 import { LEAVE_REASONS } from '@/lib/rules';
@@ -53,6 +53,19 @@ const Status = ({ s, t }: { s: string; t: (k: string) => string }): React.ReactE
 /** 고르는 단추 하나. 고르면 파란 테두리와 연한 파랑 바탕 */
 const pick = (on: boolean): string => `rounded-xl border-2 font-bold transition-colors ${on ? 'border-brand bg-brand-soft text-brand-2' : 'border-line bg-white text-ink active:bg-ground'}`;
 /** 맨 위로. 움직임 줄이기를 켠 휴대폰에서는 미끄러지지 않고 바로 간다. */
+/** 아래 메뉴 그림. 글을 잘 못 읽어도(외국인 근무자 포함) 그림으로 메뉴를 찾는다. */
+const svg = (d: React.ReactNode): React.ReactElement => <svg aria-hidden viewBox="0 0 24 24" className="w-7 h-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+const ICON: Record<Tab, React.ReactElement> = {
+  work: svg(<><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>),
+  leave: svg(<><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4M9.5 13.5l5 4M14.5 13.5l-5 4" /></>),
+  inbox: svg(<><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>),
+};
+/** 다음 질문이 화면 아래에 숨어 있으면 보이게 끌어올린다. 고른 뒤 어디를 봐야 할지 헤매지 않게. */
+const showNext = (el: HTMLElement | null): void => {
+  if (!el || typeof window === 'undefined') return;
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' }));
+};
 const toTop = (): void => { if (typeof window === 'undefined') return; const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches; window.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' }); };
 
 /** 근무자 화면. 개인 링크(token)로 열거나, 근무자 로그인 뒤 /me 로 연다.
@@ -68,6 +81,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const [other, setOther] = useState(false);
   /** 보내는 중인 일. 나이 드신 분들이 단추를 두 번 누르는 일이 잦아 같은 신청이 두 번 가지 않게 막는다. */
   const [busy, setBusy] = useState<string | null>(null);
+  const reasonRef = useRef<HTMLFieldSetElement>(null); const halfRef = useRef<HTMLFieldSetElement>(null); const sendRef = useRef<HTMLDivElement>(null);
   /** 「이번엔 어려워요」를 한 번 더 묻는 요청. 잘못 눌러 대체 근무를 놓치지 않게. */
   const [declining, setDeclining] = useState<string | null>(null);
   const [un, setUn] = useState<{ kind: '날짜' | '요일'; date: string; weekday: number; shift: '' | '주간' | '야간'; note: string }>({ kind: '날짜', date: '', weekday: 1, shift: '', note: '' });
@@ -118,8 +132,8 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const gc = groupColor(d.person.grp, d.person.work_type);
   const unread = d.messages.filter((m) => !m.read_at && m.kind !== '요청');
   const pendingLeaves = d.leaves.filter((l) => l.status === '신청').length;
-  const tabs: { k: Tab; label: string; badge?: number }[] = [
-    { k: 'work', label: t('tab.work'), badge: d.openRequests.length }, { k: 'leave', label: t('tab.leave'), badge: pendingLeaves }, { k: 'inbox', label: t('tab.inbox'), badge: unread.length },
+  const tabs: { k: Tab; label: string; badge?: number; icon: React.ReactElement }[] = [
+    { k: 'work', label: t('tab.work'), badge: d.openRequests.length, icon: ICON.work }, { k: 'leave', label: t('tab.leave'), badge: pendingLeaves, icon: ICON.leave }, { k: 'inbox', label: t('tab.inbox'), badge: unread.length, icon: ICON.inbox },
   ];
   const attBy = new Map(d.attendance.map((a) => [a.date, a]));
   const recentAtt = d.attendance.filter((a) => a.date >= addDays(d.today, -62));
@@ -175,16 +189,19 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
       <ol className="rounded-2xl bg-white border border-line divide-y divide-line-2 overflow-hidden">
         {days.map((v) => {
           const wd = wdOf(v.date); const c = toneOf(v);
+          // 오른쪽에는 칸에 없는 말만: 근무 날은 시작 시간과 (정해졌으면) 라인, 쉬는 날은 알릴 것이 있을 때만
+          const main = v.shift ? t(FROM[v.shift]) : v.tone === 'off' ? v.note : v.place;
+          const sub = v.shift ? [v.lineTbd ? '' : v.place, v.note].filter(Boolean).join(' · ') : v.tone === 'off' ? '' : v.note;
           return (
             <li key={v.date} className="min-h-[72px] px-4 py-3 flex items-center gap-3">
               <span className="w-[68px] shrink-0 whitespace-nowrap">
                 <span className={`block text-[20px] font-bold leading-tight ${wd === 0 ? 'text-vac' : wd === 6 ? 'text-brand' : ''}`}>{wdName(wd)}</span>
                 <span className="block text-[16px] text-ink-2 tabular-nums">{v.date === tomorrow ? t('내일') : md(v.date)}</span>
               </span>
-              <span className={`min-w-[76px] px-2 h-11 shrink-0 rounded-lg inline-flex items-center justify-center text-[18px] font-bold whitespace-nowrap ${c.className}`} style={c.style}>{v.mark}</span>
+              <span className={`min-w-[80px] max-w-[132px] px-2 min-h-11 py-1 shrink-0 rounded-lg inline-flex items-center justify-center text-center text-[18px] font-bold leading-tight ${c.className}`} style={c.style}>{v.mark}</span>
               <span className="flex-1 min-w-0">
-                <span className="block text-[18px] font-semibold leading-snug break-keep">{(v.place || v.big).replace(/-/g, '\u2011')}</span>
-                {v.note && <span className="block text-[16px] text-ink-2 leading-snug break-keep">{v.note}</span>}
+                {main && <span className="block text-[18px] font-semibold leading-snug break-keep">{main.replace(/-/g, '\u2011')}</span>}
+                {sub && <span className="block text-[16px] text-ink-2 leading-snug break-keep">{sub.replace(/-/g, '\u2011')}</span>}
               </span>
             </li>
           );
@@ -194,7 +211,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   );
 
   return (
-    <div className="flex flex-col gap-6 pb-24 text-[18px]">
+    <div className="flex flex-col gap-6 pb-28 text-[18px]">
       <header>
         <h1 className="text-[28px] font-bold leading-tight break-keep">{t('{name}님', { name: d.person.name })}</h1>
         <p className="mt-1 text-[18px] text-ink-2 flex items-center gap-2"><i className="w-3 h-3 rounded-sm shrink-0" style={{ background: gc.ink }} />{[t(gc.label || d.person.grp), home, d.person.affiliation].filter(Boolean).join(' · ')}</p>
@@ -233,7 +250,6 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
             {todayV.shift && <p className="mt-1 text-[20px] font-semibold">{t(HOURS[todayV.shift])}</p>}
             {todayV.place && <p className="mt-2 text-[20px]">{todayV.place}{todayV.note ? ` · ${todayV.note}` : ''}</p>}
             {todayV.product && <p className="text-[18px]">{t('제품 {p}', { p: todayV.product })}</p>}
-            {todayV.lineTbd && <p className={`mt-1 text-[17px] ${dark ? 'text-white/85' : 'text-ink-2'}`}>{t('라인은 반장님이 정해 드려요.')}</p>}
             <p className={`mt-4 pt-4 border-t text-[20px] ${dark ? 'border-white/25' : 'border-black/10'}`}>
               <span className={dark ? 'text-white/80' : 'text-ink-2'}>{t('내일')}</span> <b>{tomorrowV.big}</b>{tomorrowV.shift ? <span> · {t(FROM[tomorrowV.shift])}</span> : null}
             </p>
@@ -285,7 +301,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
                 {leaveDays.map((v) => {
                   const on = !other && lv.date === v.date;
                   return (
-                    <button type="button" key={v.date} aria-pressed={on} onClick={() => { setOther(false); setLv({ ...lv, date: v.date, shift: v.shift ?? '주간' }); }} className={`min-h-[72px] px-3 py-2 text-left ${pick(on)}`}>
+                    <button type="button" key={v.date} aria-pressed={on} onClick={() => { setOther(false); setLv({ ...lv, date: v.date, shift: v.shift ?? '주간' }); showNext(reasonRef.current); }} className={`min-h-[72px] px-3 py-2 text-left ${pick(on)}`}>
                       <span className="block text-[20px] leading-tight">{lang === 'ko' ? `${md(v.date)} ${wdName(wdOf(v.date))}` : `${wdName(wdOf(v.date))} ${md(v.date)}`}</span>
                       <span className="block text-[17px] font-semibold">{v.shift ? t(`${v.shift} 근무`) : v.mark}</span>
                     </button>
@@ -304,23 +320,23 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
               )}
             </fieldset>
 
-            <fieldset className="flex flex-col">
+            <fieldset ref={reasonRef} className="flex flex-col scroll-mb-28">
               <legend className="text-[20px] font-bold mb-3">{t('무슨 일인가요?')}</legend>
               <div className="grid grid-cols-2 gap-3">
-                {LEAVE_REASONS.map((r, i) => <button type="button" key={r.label} aria-pressed={lv.reason === r.label} onClick={() => setLv({ ...lv, reason: r.label, half: r.half ? lv.half : false })} className={`h-16 text-[19px] ${i === LEAVE_REASONS.length - 1 && LEAVE_REASONS.length % 2 ? 'col-span-2' : ''} ${pick(lv.reason === r.label)}`}>{r.label === '경조사' ? t('경조사 (결혼·장례)') : t(r.label)}</button>)}
+                {LEAVE_REASONS.map((r, i) => <button type="button" key={r.label} aria-pressed={lv.reason === r.label} onClick={() => { setLv({ ...lv, reason: r.label, half: r.half ? lv.half : false }); setTimeout(() => showNext(r.half ? halfRef.current : sendRef.current), 0); }} className={`h-16 text-[19px] ${i === LEAVE_REASONS.length - 1 && LEAVE_REASONS.length % 2 ? 'col-span-2' : ''} ${pick(lv.reason === r.label)}`}>{r.label === '경조사' ? t('경조사 (결혼·장례)') : t(r.label)}</button>)}
               </div>
             </fieldset>
 
             {reason?.half && (
-              <fieldset className="flex flex-col">
+              <fieldset ref={halfRef} className="flex flex-col scroll-mb-28">
                 <legend className="text-[20px] font-bold mb-3">{t('얼마나 쉬나요?')}</legend>
                 <div className="grid grid-cols-2 gap-3">
-                  {([[false, '하루 종일'], [true, '반나절']] as const).map(([h, label]) => <button type="button" key={label} aria-pressed={lv.half === h} onClick={() => setLv({ ...lv, half: h })} className={`h-16 text-[19px] ${pick(lv.half === h)}`}>{t(label)}</button>)}
+                  {([[false, '하루 종일'], [true, '반나절']] as const).map(([h, label]) => <button type="button" key={label} aria-pressed={lv.half === h} onClick={() => { setLv({ ...lv, half: h }); showNext(sendRef.current); }} className={`h-16 text-[19px] ${pick(lv.half === h)}`}>{t(label)}</button>)}
                 </div>
               </fieldset>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div ref={sendRef} className="flex flex-col gap-2 scroll-mb-28">
               <button type="submit" disabled={!ready || !!busy} aria-describedby="leave-help" className={`h-16 rounded-xl text-[20px] font-bold ${ready ? 'bg-brand text-white active:bg-brand-2' : 'bg-chip text-ink-2'}`}>
                 {busy === 'leave' ? t('보내는 중…') : ready ? t('{date} {shift} 쉬겠다고 신청하기', { date: md(lv.date), shift: lang === 'ko' ? lv.shift : t(`${lv.shift} 근무`) }) : t('날짜와 이유를 골라 주세요')}
               </button>
@@ -407,9 +423,10 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-line pb-[env(safe-area-inset-bottom)]" aria-label={t('근무자 메뉴')}>
         <div className="mx-auto max-w-md grid grid-cols-3">
           {tabs.map((tb) => (
-            <button key={tb.k} type="button" onClick={() => go(tb.k)} aria-current={tab === tb.k ? 'page' : undefined} className={`relative h-[68px] px-1 ${lang === 'ko' ? 'text-[17px]' : 'text-[15px] leading-tight'} font-bold flex flex-col items-center justify-center ${tab === tb.k ? 'text-brand-2' : 'text-ink-2'}`}>
+            <button key={tb.k} type="button" onClick={() => go(tb.k)} aria-current={tab === tb.k ? 'page' : undefined} className={`relative h-[78px] px-1 ${lang === 'ko' ? 'text-[17px]' : 'text-[15px] leading-tight'} font-bold flex flex-col items-center justify-center gap-0.5 ${tab === tb.k ? 'text-brand-2 bg-brand-soft/60' : 'text-ink-2'}`}>
               <i className={`absolute top-0 left-3 right-3 h-1 rounded-b ${tab === tb.k ? 'bg-brand' : 'bg-transparent'}`} />
-              <span className={`inline-flex items-center gap-1 text-center ${lang === 'ko' ? 'whitespace-nowrap' : ''}`}>{tb.label}{tb.badge ? <><span aria-hidden className="min-w-6 h-6 px-1.5 rounded-full bg-vac text-white text-[14px] leading-6 text-center">{tb.badge}</span><span className="sr-only">{t(', {n}건', { n: tb.badge })}</span></> : null}</span>
+              <span className="relative">{tb.icon}{tb.badge ? <><span aria-hidden className="absolute -top-1.5 -right-4 min-w-6 h-6 px-1.5 rounded-full bg-vac text-white text-[14px] leading-6 text-center">{tb.badge}</span><span className="sr-only">{t(', {n}건', { n: tb.badge })}</span></> : null}</span>
+              <span className={`text-center ${lang === 'ko' ? 'whitespace-nowrap' : ''}`}>{tb.label}</span>
             </button>
           ))}
         </div>
