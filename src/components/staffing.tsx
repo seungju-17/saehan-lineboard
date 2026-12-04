@@ -198,7 +198,7 @@ function ReqRow({ r, canEdit, post, showWhen }: { r: VendorRequest; canEdit: boo
   const st = r.status === '확정' ? { label: `확정 ${r.confirmed}명`, cls: 'bg-ok-bg text-ok' } : r.status === '취소' ? { label: r.confirmed === 0 ? '업체: 못 보냄' : '취소', cls: 'bg-chip text-ink-3' } : DUE[r.due ?? '여유'];
   return (
     <li className="px-3 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px]">
-      {showWhen && <span className="w-[150px] shrink-0 whitespace-nowrap font-semibold">{showWhen}</span>}
+      {showWhen && <span className="shrink-0 whitespace-nowrap font-semibold">{showWhen}</span>}
       <span className="min-w-0"><b>{r.vendor}</b> · {r.gender === '무관' ? '남녀 무관' : r.gender} {r.count}명</span>
       <span className={`rounded px-2 py-0.5 text-[12px] font-semibold ${st.cls}`}>{st.label}</span>
       {r.status === '요청' && <span className="text-[12px] text-ink-3 whitespace-nowrap">마감 {md(r.deadline)}</span>}
