@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import type { Settings } from '@/lib/rules';
 import { monthTemplate, parseMonthSheet, type ImportSummary, type MonthRow, type ParseResult } from '@/lib/month-import';
-import type { ProductRow } from '@/lib/repo';
+import type { HardLine, ProductRow } from '@/lib/repo';
 import { fmtKo, todaySeoul } from '@/lib/shift';
 
 const FIELDS: { key: keyof Settings; label: string; unit: string; help: string; min: number; max: number }[] = [
   { key: 'expiry_minutes', label: '대체 요청 만료', unit: '분', help: '이 시간 안에 답이 없으면 요청이 만료되고 「다음 후보에게」를 누를 수 있습니다.', min: 5, max: 240 },
   { key: 'shift_hours', label: '한 교대 근무시간', unit: '시간', help: '이번 주 근무시간을 셀 때 교대 한 번을 몇 시간으로 보는지. 3조 2교대는 보통 12시간입니다.', min: 4, max: 24 },
   { key: 'week_max_hours', label: '주 최대 근무시간', unit: '시간', help: '이번 주 근무시간에 한 교대를 더하면 이 값을 넘는 사람은 대체 후보에서 뺍니다. 근로기준법 기본값은 52시간입니다. 회사 규정이 있으면 그 값으로 바꾸세요.', min: 12, max: 84 },
+  { key: 'week_limit_warn', label: '주 최대 시간을 넘으면', unit: '0 막기 · 1 경고', help: '0이면 넘는 사람을 후보와 자동 배치에서 뺍니다. 1이면 빼지 않고 맨 뒤에 「주 N시간 넘음」으로 표시합니다. 24시간 공장이라 막으면 사람이 모자랄 때 쓰되, 연장근로 한도(근로기준법)를 지키는 일은 회사 몫입니다.', min: 0, max: 1 },
   { key: 'max_consecutive_days', label: '연속 근무 최대 일수', unit: '일', help: '월 근무표를 짤 때 이 일수를 넘겨 연달아 서게 하지 않습니다. 3조 2교대는 보통 4일 근무 뒤 휴무입니다.', min: 2, max: 14 },
   { key: 'fair_night', label: '야간 형평', unit: '', help: '1이면 이번 달 야간을 많이 선 사람을 야간 자리에서 뒤로 미룹니다. 0이면 숙련·경험만 봅니다.', min: 0, max: 1 },
   { key: 'fair_weekend', label: '주말 형평', unit: '', help: '1이면 이번 달 주말에 많이 선 사람을 주말 자리에서 뒤로 미룹니다.', min: 0, max: 1 },
@@ -49,6 +50,7 @@ export function SettingsForm({ initial, lines = [] }: { initial: Settings; lines
         <button onClick={save} disabled={busy} className="h-11 px-5 rounded-md bg-brand text-white text-[15px] font-semibold hover:bg-brand-2 disabled:opacity-40">저장</button>
         {saved && <span role="status" className="text-sm text-ink-2">{saved}</span>}
       </div>
+      <HardLines />
       <ProductNeeds />
       <MonthUpload lines={lines} />
     </div>
@@ -139,6 +141,38 @@ function ProductNeeds(): React.ReactElement {
           {shown.length === 0 && <li className="text-sm text-ink-3">해당 제품이 없습니다.</li>}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** 어려운 라인: 반장님과 정한 라인을 눌러 둔다. 자동 배치가 이번 달 그 라인에 많이 선 사람을 뒤로 미뤄 돌아가며 맡게 한다. */
+function HardLines(): React.ReactElement {
+  const [rows, setRows] = useState<HardLine[] | null>(null);
+  const [fac, setFac] = useState(1);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { let alive = true; (async () => { const r = await fetch('/api/posts'); if (r.ok && alive) setRows(await r.json() as HardLine[]); })(); return () => { alive = false; }; }, []);
+  async function toggle(l: HardLine): Promise<void> {
+    const next = l.hard ? 0 : 1;
+    setRows((rs) => (rs ?? []).map((x) => (x.id === l.id ? { ...x, hard: next } : x)));
+    const r = await fetch('/api/posts', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: l.id, hard: next === 1 }) });
+    if (!r.ok) { setErr(((await r.json()) as { error?: string }).error ?? '저장하지 못했습니다'); setRows((rs) => (rs ?? []).map((x) => (x.id === l.id ? { ...x, hard: l.hard } : x))); } else setErr(null);
+  }
+  const shown = (rows ?? []).filter((l) => l.factory === fac);
+  const picked = shown.filter((l) => l.hard).length;
+  return (
+    <section className="bg-white border border-line rounded-xl p-5 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-[17px] font-bold">어려운 라인</h2>
+        <span className="inline-flex h-9 p-0.5 rounded-md bg-ground border border-line">{[1, 2].map((f) => <button key={f} type="button" onClick={() => setFac(f)} className={`px-3 rounded text-sm ${fac === f ? 'bg-white shadow-sm font-semibold text-ink' : 'text-ink-2'}`}>{f}공장</button>)}</span>
+        <span className="text-sm text-ink-3">{rows ? `${picked}곳 지정` : '불러오는 중…'}</span>
+      </div>
+      <p className="text-sm text-ink-2 break-keep">반장님과 정한 어려운 라인을 눌러 두세요. 자동 배치가 이 라인은 경험을 3회까지만 쳐 주고, 이번 달 이 라인에 많이 선 사람을 뒤로 미뤄 여러 사람이 돌아가며 맡게 합니다. 누른 라인은 바로 저장됩니다.</p>
+      {err && <p role="status" className="text-sm text-vac">{err}</p>}
+      <ul className="flex flex-wrap gap-2">
+        {shown.map((l) => (
+          <li key={l.id}><button type="button" aria-pressed={l.hard === 1} onClick={() => toggle(l)} className={`h-10 px-3 rounded-md border text-[14px] ${l.hard ? 'bg-brand text-white border-brand font-semibold' : 'bg-white border-line text-ink hover:border-ink-3'}`}>{l.code}{l.zone ? <span className={`ml-1 text-[12px] ${l.hard ? 'text-white/80' : 'text-ink-3'}`}>{l.zone}</span> : null}</button></li>
+        ))}
+      </ul>
     </section>
   );
 }

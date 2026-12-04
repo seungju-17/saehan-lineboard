@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS factories (id INTEGER PRIMARY KEY, code TEXT UNIQUE N
 CREATE TABLE IF NOT EXISTS posts (
   id INTEGER PRIMARY KEY, factory_id INTEGER NOT NULL REFERENCES factories(id), code TEXT NOT NULL, name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('machine','support','op','leader','etc')), sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1,
-  zone TEXT NOT NULL DEFAULT '', unmanned INTEGER DEFAULT 0, fixed INTEGER DEFAULT 0,
+  zone TEXT NOT NULL DEFAULT '', unmanned INTEGER DEFAULT 0, fixed INTEGER DEFAULT 0, hard INTEGER DEFAULT 0,
   UNIQUE (factory_id, code));
 CREATE TABLE IF NOT EXISTS people (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, affiliation TEXT DEFAULT '새한', grp TEXT NOT NULL DEFAULT '미정',
@@ -85,6 +85,8 @@ export function openDb(file: string): DB {
   // 휴가 신청에 경조사 추가
   const lvSql = (d.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='leave_requests'").get() as { sql: string } | undefined)?.sql;
   if (lvSql && !lvSql.includes("'경조사'")) d.exec(`ALTER TABLE leave_requests RENAME TO leave_requests_old; ${lvSql.replace("CHECK (kind IN ('연차','반차','병가'))", "CHECK (kind IN ('연차','반차','병가','경조사'))").replace(/CREATE TABLE (IF NOT EXISTS )?"?leave_requests"?/, 'CREATE TABLE leave_requests')}; INSERT INTO leave_requests SELECT * FROM leave_requests_old; DROP TABLE leave_requests_old;`);
+  const postCols = (d.prepare('PRAGMA table_info(posts)').all() as { name: string }[]).map((c) => c.name);
+  if (!postCols.includes('hard')) d.exec('ALTER TABLE posts ADD COLUMN hard INTEGER DEFAULT 0'); // 어려운 라인(돌아가며 맡김)
   const acols = (d.prepare('PRAGMA table_info(assignments)').all() as { name: string }[]).map((c) => c.name);
   if (!acols.includes('reason')) d.exec('ALTER TABLE assignments ADD COLUMN reason TEXT'); // 자동 배치 이유
   // messages.kind 제약에 '근태'가 없는 옛 파일은 표를 다시 만든다

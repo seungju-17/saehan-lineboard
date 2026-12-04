@@ -4,6 +4,8 @@ import type { Stats, ScoreRow } from '@/lib/stats';
 import { SCORE_RULE } from '@/lib/rules';
 import { fmtShort, todaySeoul } from '@/lib/shift';
 import { groupColor } from '@/lib/colors';
+import * as XLSX from 'xlsx';
+import { scoreSheet, scoreSheetName } from '@/lib/score-sheet';
 
 /* 현황 = 근태 점수. 한 화면이 답하는 질문: "누가 성실하고, 누구를 챙겨야 하나?" */
 const FACTORIES = [[1, '1공장'], [2, '2공장']] as const;
@@ -61,6 +63,7 @@ export function Dashboard(): React.ReactElement {
                 <h2 className="text-[17px] font-semibold mr-auto">사람별 근태 점수 <span className="text-[14px] font-normal text-ink-3">{rows.length}명 · 높은 순</span></h2>
                 <Seg value={grp} options={groups.map((g) => [g, g])} onChange={(v) => { setGrp(v); setOpen(null); }} />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 찾기" aria-label="이름 찾기" className="h-9 w-32 px-3 rounded-md border border-line text-[14px] focus:outline-none focus:border-ink-3" />
+                <button type="button" disabled={rows.length === 0} onClick={() => { const fn = FACTORIES.find(([id]) => id === factory)?.[1] ?? ''; XLSX.writeFile(scoreSheet(s, fn, rows, grp), scoreSheetName(s, fn)); }} title="보이는 사람을 항목별 점수와 반장 의견 칸이 있는 엑셀로 저장합니다" className="h-9 px-3 rounded-md border border-line text-[14px] hover:border-ink-3 disabled:opacity-40">평가표 엑셀</button>
               </div>
               {rows.length === 0 ? <p className="py-10 text-center text-[14px] text-ink-3">{s.rows.length === 0 ? '이 공장에 등록된 직원이 없습니다. 직원 화면에서 소속 공장을 정하면 여기에 나옵니다.' : '찾는 이름이 없습니다.'}</p> : (
                 <table className="w-full text-[15px]">

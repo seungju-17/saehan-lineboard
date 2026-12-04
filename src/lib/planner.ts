@@ -59,12 +59,12 @@ function consecutiveDaysBefore(personId: number, date: string, db: DB): number {
   return n;
 }
 
-export type NeedPost = { id: number; code: string; kind: string; unmanned: number; fixed: number; product: string | null; need: number | null; stopped: number; vacant: number };
+export type NeedPost = { id: number; code: string; kind: string; unmanned: number; fixed: number; hard: number; product: string | null; need: number | null; stopped: number; vacant: number };
 /** 표의 자리마다 필요 인원. null = 이번 교대에 채우지 않는 자리(무인·부동·안 돌리는 라인).
  *  직책은 1명, 지원 자리는 적힌 만큼, 기계 라인은 적힌 값 → 제품 기준 인원 → 지난 표에서 그 제품으로 보통 선 인원. 쓰지는 않고 계산만 한다. */
 export function boardNeeds(boardId: number, db: DB = getDb()): { posts: NeedPost[]; needs: Map<number, number | null> } {
   const b = db.prepare('SELECT date, factory_id FROM boards WHERE id=?').get(boardId) as { date: string; factory_id: number };
-  const posts = db.prepare(`SELECT po.id, po.code, po.kind, po.unmanned, po.fixed, bp.product, bp.need, COALESCE(bp.stopped,0) stopped, COALESCE(bp.vacant,0) vacant
+  const posts = db.prepare(`SELECT po.id, po.code, po.kind, po.unmanned, po.fixed, COALESCE(po.hard,0) hard, bp.product, bp.need, COALESCE(bp.stopped,0) stopped, COALESCE(bp.vacant,0) vacant
     FROM posts po LEFT JOIN board_posts bp ON bp.board_id=? AND bp.post_id=po.id WHERE po.factory_id=? AND po.active=1 ORDER BY po.fixed DESC, po.sort`).all(boardId, b.factory_id) as NeedPost[];
   const std = new Map((db.prepare('SELECT name, need FROM products WHERE factory_id=?').all(b.factory_id) as { name: string; need: number }[]).map((r) => [r.name, r.need]));
   const needs = new Map<number, number | null>();
@@ -107,9 +107,10 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
   const w = weekRange(b.date);
   const hoursSoFar = new Map<number, number>();
   for (const r of db.prepare('SELECT a.person_id, COUNT(DISTINCT bo.date || bo.shift) c FROM assignments a JOIN boards bo ON bo.id=a.board_id WHERE bo.date BETWEEN ? AND ? AND a.board_id<>? GROUP BY a.person_id').all(w.from, b.date, boardId) as { person_id: number; c: number }[]) hoursSoFar.set(r.person_id, r.c * c.settings.shift_hours);
+  const overHours = (id: number): boolean => (hoursSoFar.get(id) ?? 0) + c.settings.shift_hours > c.settings.week_max_hours;
   const can = (p: Person): boolean => {
     if (out.has(p.id) || isUnavailable(c.rules.get(p.id), b.date, b.shift)) return false;
-    if ((hoursSoFar.get(p.id) ?? 0) + c.settings.shift_hours > c.settings.week_max_hours) return false;
+    if (overHours(p.id) && c.settings.week_limit_warn !== 1) return false; // 경고만이면 빼지 않고 맨 뒤로(rankOf)
     if (consecutiveDaysBefore(p.id, b.date, db) >= c.settings.max_consecutive_days) return false;
     return true;
   };
@@ -119,6 +120,11 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
   const pool = c.people.filter((p) => tier(p) < 9 && can(p)).sort((a, z) => tier(a) - tier(z));
   const { posts, needs } = boardNeeds(boardId, db);
   const cnt = counters(month, b.factory_id, db);
+  // 어려운 라인 돌아가기: 이번 달(이 표 말고) 사람이 그 라인에 선 횟수
+  const onPost = new Map<number, Map<number, number>>();
+  for (const r of db.prepare('SELECT a.post_id, a.person_id, COUNT(*) c FROM assignments a JOIN boards bo ON bo.id=a.board_id WHERE bo.date LIKE ? AND bo.factory_id=? AND a.board_id<>? GROUP BY a.post_id, a.person_id').all(`${month}-%`, b.factory_id, boardId) as { post_id: number; person_id: number; c: number }[]) {
+    if (!onPost.has(r.post_id)) onPost.set(r.post_id, new Map()); onPost.get(r.post_id)!.set(r.person_id, r.c);
+  }
   const used = new Set<number>((db.prepare('SELECT person_id FROM assignments WHERE board_id=?').all(boardId) as { person_id: number }[]).map((r) => r.person_id));
   const insert = db.prepare("INSERT OR IGNORE INTO assignments (board_id, post_id, person_id, source, reason) VALUES (?,?,?,'자동',?)");
   let filled = 0; const vacant: { code: string; missing: number }[] = []; let skippedWaiting = 0;
@@ -139,7 +145,7 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
     crew.sort((a, z) => c.score(z.id) - c.score(a.id) || hired(a).localeCompare(hired(z)) || shifts(a.id) - shifts(z.id) || a.name.localeCompare(z.name, 'ko'));
     return new Set(crew.slice(slots).map((p) => p.id));
   };
-  const rankOf = (id: number): number => tier(c.people.find((p) => p.id === id)!) + (reserve?.has(id) ? 0.25 : 0);
+  const rankOf = (id: number): number => tier(c.people.find((p) => p.id === id)!) + (reserve?.has(id) ? 0.25 : 0) + (overHours(id) ? 20 : 0);
   for (const po of posts) {
     const need = needs.get(po.id);
     if (need === null || need === undefined) continue;
@@ -148,15 +154,15 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
     if (missing <= 0) continue;
     if (waiting.has(po.id)) { skippedWaiting++; continue; }
     const ranked = rankForSlot({ postId: po.id, product: po.product, pool: pool.filter((p) => !used.has(p.id)), experience: c.experience, skills: c.skills, counters: cnt,
-      isNight: b.shift === '야간', isWeekend: isWeekend(b.date), fairNight: c.settings.fair_night === 1, fairWeekend: c.settings.fair_weekend === 1, fixedPreference: c.fixedPref.get(po.id), womenOnly: po.kind === 'machine' });
+      isNight: b.shift === '야간', isWeekend: isWeekend(b.date), fairNight: c.settings.fair_night === 1, fairWeekend: c.settings.fair_weekend === 1, fixedPreference: c.fixedPref.get(po.id), womenOnly: po.kind === 'machine', rotate: po.hard === 1, monthOnPost: onPost.get(po.id) });
     // 직책 자리는 그 자리를 맡아 본 사람 → 없으면 같은 역할(OP·반장)인 출근자. 기계 라인은 임시 인원을 교대 인원 뒤에
     const roleOk = (pid: number): boolean => { const r = c.people.find((p) => p.id === pid)?.role ?? ''; return po.kind === 'op' ? r === 'OP' : po.kind === 'leader' ? r === '반장' : false; };
     const held = ranked.filter((r) => (c.fixedPref.get(po.id)?.get(r.personId) ?? 0) > 0);
-    const order = po.fixed ? (held.length ? held : ranked.filter((r) => roleOk(r.personId))) : ranked.sort((a, z) => rankOf(a.personId) - rankOf(z.personId) || z.score - a.score);
+    const order = po.fixed ? (held.length ? held : ranked.filter((r) => roleOk(r.personId))).sort((a, z) => Number(overHours(a.personId)) - Number(overHours(z.personId))) : ranked.sort((a, z) => rankOf(a.personId) - rankOf(z.personId) || z.score - a.score);
     for (const r of order) {
       if (missing <= 0) break;
       const p = c.people.find((x) => x.id === r.personId)!;
-      const why = `${p.work_type === '교대' ? `${p.grp}조 ${b.shift}` : p.work_type} · ${r.reason}${reserve?.size && !po.fixed ? ` · 근태 ${c.score(p.id)}점` : ''}`;
+      const why = `${p.work_type === '교대' ? `${p.grp}조 ${b.shift}` : p.work_type} · ${r.reason}${reserve?.size && !po.fixed ? ` · 근태 ${c.score(p.id)}점` : ''}${overHours(p.id) ? ` · 주 ${c.settings.week_max_hours}시간 넘음` : ''}`;
       insert.run(boardId, po.id, r.personId, why); used.add(r.personId); filled++; missing--;
       const cc = cnt.get(r.personId) ?? { shifts: 0, nights: 0, weekends: 0 }; cc.shifts++; if (b.shift === '야간') cc.nights++; if (isWeekend(b.date)) cc.weekends++; cnt.set(r.personId, cc);
     }

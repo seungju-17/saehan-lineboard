@@ -41,6 +41,15 @@ export function findOrCreatePerson(name: string, factoryId: number | null, db: D
 export function listPosts(db: DB = getDb()): { factory: number; code: string; name: string }[] {
   return (db.prepare('SELECT factory_id factory, code, name FROM posts ORDER BY factory_id, sort').all() as { factory: number; code: string; name: string }[]);
 }
+/** 어려운 라인 지정용: 기계 라인 목록과 지정 여부 */
+export type HardLine = { id: number; factory: number; code: string; name: string; zone: string; hard: number };
+export function hardLines(db: DB = getDb()): HardLine[] {
+  return db.prepare("SELECT id, factory_id factory, code, name, zone, COALESCE(hard,0) hard FROM posts WHERE kind='machine' AND active=1 AND unmanned=0 ORDER BY factory_id, sort").all() as HardLine[];
+}
+/** 어려운 라인으로 정하거나 푼다. 자동 배치가 이 라인은 이번 달 많이 선 사람을 뒤로 미뤄 돌아가며 맡게 한다. */
+export function setHard(postId: number, hard: boolean, db: DB = getDb()): boolean {
+  return db.prepare("UPDATE posts SET hard=? WHERE id=? AND kind='machine'").run(hard ? 1 : 0, postId).changes > 0;
+}
 export function ensureToken(personId: number, db: DB = getDb()): string {
   const r = db.prepare('SELECT token FROM people WHERE id=?').get(personId) as { token: string | null };
   if (r.token) return r.token;
@@ -207,7 +216,7 @@ function rankContext(date: string, shift: Shift, factoryId: number, db: DB) {
   for (const r of db.prepare("SELECT DISTINCT r.vacated_person_id person_id FROM requests r JOIN boards b ON b.id=r.board_id WHERE b.date=? AND r.vacated_person_id IS NOT NULL").all(date) as { person_id: number }[]) today.add(r.person_id);
   const recent = new Map<number, number>();
   for (const r of db.prepare(`SELECT a.person_id FROM assignments a JOIN boards b ON b.id=a.board_id WHERE a.source='대체' AND b.date>=? AND b.date<?`).all(recentSince, date) as { person_id: number }[]) recent.set(r.person_id, (recent.get(r.person_id) ?? 0) + 1);
-  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours, womenPosts: womenPosts(db) };
+  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours, warnHours: st.week_limit_warn === 1, womenPosts: womenPosts(db) };
 }
 
 /** 라인별 "+ 이름" 추천: 그 라인 경험자 중 오늘 투입 가능한 사람 */
@@ -217,7 +226,7 @@ function suggestionsFor(date: string, shift: Shift, factoryId: number, ps: Post[
   const out: Board['suggestions'] = {};
   const assignedHere = new Set(assignments.map((a) => a.person_id));
   for (const p of ps) {
-    const c = rankCandidates({ date, shift, postId: p.id, product: null, people: ctx.people, experience: ctx.experience, assignedThatDay: new Set([...ctx.assignedThatDay, ...assignedHere]), recentSubs: ctx.recentSubs, skills: ctx.skills, weekHours: ctx.weekHours, shiftHours: ctx.shiftHours, maxWeekHours: ctx.maxWeekHours, womenPosts: ctx.womenPosts, limit: 8 });
+    const c = rankCandidates({ date, shift, postId: p.id, product: null, people: ctx.people, experience: ctx.experience, assignedThatDay: new Set([...ctx.assignedThatDay, ...assignedHere]), recentSubs: ctx.recentSubs, skills: ctx.skills, weekHours: ctx.weekHours, shiftHours: ctx.shiftHours, maxWeekHours: ctx.maxWeekHours, warnHours: ctx.warnHours, womenPosts: ctx.womenPosts, limit: 8 });
     out[p.id] = c.map((x) => ({ id: x.personId, name: x.name, affiliation: pmap.get(x.personId)?.affiliation ?? null, hint: x.reasons.slice(0, 2).join(' · ') }));
   }
   return out;

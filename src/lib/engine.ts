@@ -24,6 +24,8 @@ export function rankCandidates(i: {
   assignedThatDay: Set<number>; excludeIds?: Set<number>; recentSubs: Map<number, number>; limit?: number; requireExperience?: boolean;
   /** 이번 주 근무시간(교대 수 × 한 교대 시간). 있으면 이유에 표시하고, 한 교대를 더해 상한을 넘는 사람은 뺀다 */
   weekHours?: Map<number, number>; shiftHours?: number; maxWeekHours?: number;
+  /** true면 주 최대 시간을 넘는 사람도 빼지 않고 맨 뒤로 보낸다(경고만) */
+  warnHours?: boolean;
   skills?: SkillMap;
   /** 여자 업무(품질검사) 라인. 남자는 그 라인을 해 봤거나 숙련도가 정해진 경우만 후보가 된다. */
   womenPosts?: Set<number>;
@@ -45,15 +47,16 @@ export function rankCandidates(i: {
     if ((i.requireExperience ?? true) && fac === 0 && !lv) continue; // 기록도 없고 숙련도도 안 정했으면 뺀다
     const recent = i.recentSubs.get(p.id) ?? 0;
     const hours = i.weekHours?.get(p.id) ?? 0;
-    if (i.weekHours && i.maxWeekHours && hours + (i.shiftHours ?? 12) > i.maxWeekHours) continue;
+    const over = !!(i.weekHours && i.maxWeekHours && hours + (i.shiftHours ?? 12) > i.maxWeekHours);
+    if (over && !i.warnHours) continue;
     const reasons = [av.why];
     if (lv) reasons.push(lv === '숙련' ? '이 라인 숙련' : '이 라인 가능');
-    if (i.weekHours) reasons.push(`이번 주 ${hours}시간`);
+    if (i.weekHours) reasons.push(over ? `이번 주 ${hours}시간 · 이 교대를 서면 주 ${i.maxWeekHours}시간 넘음` : `이번 주 ${hours}시간`);
     if (post) reasons.push(`이 라인 ${post}회`);
     if (prod) reasons.push(`같은 제품 ${prod}회`);
     if (!post && fac) reasons.push(`이 공장 ${fac}회`);
     if (recent) reasons.push(`최근 대체 ${recent}회`);
-    out.push({ personId: p.id, name: p.name, score: post * 10 + prod * 3 + fac - recent * 25 + (lv === '숙련' ? 40 : lv === '가능' ? 5 : 0), reasons });
+    out.push({ personId: p.id, name: p.name, score: post * 10 + prod * 3 + fac - recent * 25 + (lv === '숙련' ? 40 : lv === '가능' ? 5 : 0) - (over ? 1000 : 0), reasons });
   }
   out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'ko'));
   return out.slice(0, i.limit ?? 3);
@@ -102,6 +105,9 @@ export function rankForSlot(i: {
   fixedPreference?: Map<number, number>;
   /** 여자 업무(품질검사) 라인이면 true */
   womenOnly?: boolean;
+  /** 어려운 라인: 라인·제품 경험은 3회까지만 더하고, 이번 달 이 라인에 선 1회마다 15점 빼서 돌아가며 맡게 한다.
+   *  한 달에 3번 넘게 선 사람보다 처음 서는 사람이 앞선다. 숙련(+40)으로 정해 둔 사람은 그만큼 더 버틴다. */
+  rotate?: boolean; monthOnPost?: Map<number, number>;
 }): { personId: number; score: number; reason: string }[] {
   const byP = new Map<number, Experience[]>();
   for (const e of i.experience) { if (!byP.has(e.personId)) byP.set(e.personId, []); byP.get(e.personId)!.push(e); }
@@ -114,8 +120,10 @@ export function rankForSlot(i: {
     if (i.womenOnly && !womenOk(p, lv, post)) continue;
     const prod = i.product ? rows.filter((r) => r.product === i.product).reduce((s, r) => s + r.count, 0) : 0;
     const c = i.counters.get(p.id) ?? { shifts: 0, nights: 0, weekends: 0 };
-    let score = post * 10 + prod * 3 + (lv === '숙련' ? 40 : lv === '가능' ? 5 : 0) + (i.fixedPreference?.get(p.id) ?? 0) * 50;
+    const onPost = i.rotate ? i.monthOnPost?.get(p.id) ?? 0 : 0;
+    let score = (i.rotate ? Math.min(post, 3) : post) * 10 + (i.rotate ? Math.min(prod, 3) : prod) * 3 + (lv === '숙련' ? 40 : lv === '가능' ? 5 : 0) + (i.fixedPreference?.get(p.id) ?? 0) * 50 - onPost * 15;
     const why: string[] = [];
+    if (i.rotate) why.push(`어려운 라인 · 이번 달 ${onPost}회`);
     if (lv) why.push(lv === '숙련' ? '이 라인 숙련' : '이 라인 가능');
     if (post) why.push(`이 라인 ${post}회`);
     if (prod) why.push(`같은 제품 ${prod}회`);

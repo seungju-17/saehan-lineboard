@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/lib/db';
 import { generateDay, generateMonth } from '../src/lib/planner';
-import { confirmMonth, decideUnavailable, getBoard, listProducts, monthView, removePerson, requestUnavailable, sendRequests, setProduct, setProductNeed, setSkill } from '../src/lib/repo';
+import { confirmMonth, decideUnavailable, getBoard, listProducts, monthView, removePerson, requestUnavailable, sendRequests, setProduct, setProductNeed, setSettings, setSkill } from '../src/lib/repo';
 import { importMonth } from '../src/lib/month-import';
 import { groupsOn } from '../src/lib/shift';
 
@@ -182,5 +182,57 @@ describe('대체 후보에도 성별 업무 규칙', () => {
     expect(rankCandidates({ ...base, postId: 5 }).map((c) => c.name)).toEqual(['여']);
     expect(rankCandidates({ ...base, postId: 6 }).map((c) => c.name).sort()).toEqual(['남', '여']);
     expect(rankCandidates({ ...base, postId: 5, experience: [{ personId: 2, postId: 5, product: null, count: 1 }] }).map((c) => c.name).sort()).toEqual(['남', '여']);
+  });
+});
+
+describe('주 최대 시간: 막기와 경고만', () => {
+  it('막기(기본)는 후보에서 빼고, 경고만이면 맨 뒤에 넣고 이유에 적는다', async () => {
+    const { rankCandidates } = await import('../src/lib/engine');
+    const people = [{ id: 1, name: '많이', grp: '임시', work_type: '임시' as const, active: 1, gender: 'F' }, { id: 2, name: '적게', grp: '임시', work_type: '임시' as const, active: 1, gender: 'F' }];
+    const experience = [{ personId: 1, postId: 5, product: null, count: 9 }, { personId: 2, postId: 5, product: null, count: 1 }];
+    const base = { date: '2026-11-10', shift: '주간' as const, postId: 5, product: null, people, experience, assignedThatDay: new Set<number>(), recentSubs: new Map(), weekHours: new Map([[1, 48], [2, 12]]), shiftHours: 12, maxWeekHours: 52 };
+    expect(rankCandidates(base).map((c) => c.name)).toEqual(['적게']);
+    const warn = rankCandidates({ ...base, warnHours: true });
+    expect(warn.map((c) => c.name)).toEqual(['적게', '많이']); // 경험이 많아도 넘는 사람은 뒤
+    expect(warn[1].reasons.join(' ')).toContain('주 52시간 넘음');
+  });
+  it('자동 배치도 경고만이면 넘는 사람을 넣되 맨 뒤로 하고 이유를 남긴다', () => {
+    const d = db(); const date = aDay();
+    setSettings({ week_max_hours: 12 }, d); // 한 교대만 서도 넘게
+    // 같은 주 앞날에 가A를 한 번 세워 둔다
+    const prev = new Date(`${date}T00:00:00Z`); const wd = (prev.getUTCDay() + 6) % 7;
+    const mon = new Date(prev.getTime() - wd * 86400000).toISOString().slice(0, 10);
+    if (mon !== date) { d.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (90,?,'주간',1,'확정')").run(mon); d.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (90,7,1,'이력')").run(); }
+    importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 1 }], {}, d);
+    const b = getBoard(date, '주간', 1, d);
+    generateDay(b.id, 'fill', d);
+    if (mon !== date) expect(getBoard(date, '주간', 1, d).assignments.some((a) => a.name === '가A')).toBe(false);
+    setSettings({ week_limit_warn: 1, week_max_hours: 12 }, d);
+    importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 4 }], {}, d);
+    generateDay(b.id, 'fill', d);
+    const a = getBoard(date, '주간', 1, d).assignments.find((x) => x.name === '가A');
+    if (mon !== date) { expect(a).toBeTruthy(); expect(a!.reason).toContain('주 12시간 넘음'); }
+  });
+});
+
+describe('어려운 라인 돌아가며 맡기기', () => {
+  it('어려운 라인으로 정하면 이번 달 그 라인에 많이 선 사람을 뒤로 미룬다', async () => {
+    const { setHard, hardLines } = await import('../src/lib/repo');
+    const make = (hard: boolean) => {
+      const d = db(); const date = aDay();
+      // 이번 달 앞날에 가A가 05에 3번 섰다
+      for (let i = 0; i < 3; i++) { d.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (?,?,'야간',1,'확정')").run(70 + i, `2026-11-0${2 + i}`); d.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (?,5,1,'이력')").run(70 + i); }
+      if (hard) setHard(5, true, d);
+      importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 1 }, { date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 1 }], {}, d);
+      const b = getBoard(date, '주간', 1, d);
+      generateDay(b.id, 'fill', d);
+      return { d, a: getBoard(date, '주간', 1, d).assignments.filter((x) => x.post_id === 5) };
+    };
+    expect(make(false).a.map((x) => x.name)).toEqual(['가A']); // 보통 라인은 경험자
+    const { d, a } = make(true);
+    expect(a.map((x) => x.name)).toEqual(['나A']); // 어려운 라인은 덜 선 사람
+    expect(a[0].reason).toContain('어려운 라인');
+    expect(hardLines(d).find((l) => l.id === 5)?.hard).toBe(1);
+    expect(setHard(23, true, d)).toBe(false); // 직책 자리는 지정하지 않는다
   });
 });

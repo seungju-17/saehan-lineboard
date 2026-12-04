@@ -1,6 +1,6 @@
 /* 브라우저 판: /api/* 호출을 서버 없이 repo 함수로 바로 연결한다. src/app/api/* 와 같은 동작. */
 import { getDb } from './db-shim';
-import { type AttendanceKind, type Settings, getSettings, setSettings, setNeed, listAccounts, personByPhone, personByToken, addPerson, cancelRequests, proposeBoard, requestVacancies, personSkills, setSkill, listProducts, setProductNeed, monthView, confirmMonth, pendingUnavailable, decideUnavailable, requestUnavailable, setAttendance, setNote, setStopped, allRequests, autoFill, clearVacancy, confirmBoard, findOrCreatePerson, getBoard, markRead, monthSummary, myWork, adminInbox, decideLeave, requestLeave, returnBoard, weekHoursFor, nextCandidates, people, removePerson, respond, sendRequests, setProduct, unconfirmBoard, revertProposal, EDIT_ACTIONS } from '../src/lib/repo';
+import { type AttendanceKind, type Settings, getSettings, setSettings, setNeed, listAccounts, personByPhone, personByToken, addPerson, cancelRequests, proposeBoard, requestVacancies, personSkills, setSkill, listProducts, setProductNeed, monthView, confirmMonth, pendingUnavailable, decideUnavailable, requestUnavailable, setAttendance, setNote, setStopped, allRequests, autoFill, clearVacancy, confirmBoard, findOrCreatePerson, getBoard, markRead, monthSummary, myWork, adminInbox, decideLeave, requestLeave, returnBoard, weekHoursFor, nextCandidates, people, removePerson, respond, sendRequests, setProduct, unconfirmBoard, revertProposal, EDIT_ACTIONS, hardLines, setHard } from '../src/lib/repo';
 import { todaySeoul, type Shift } from '../src/lib/shift';
 import type { LeaveKind } from '../src/lib/rules';
 import { getStats } from '../src/lib/stats';
@@ -128,6 +128,7 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
       // 체험판은 로그인 없이 담당자로 들어온 것으로 본다
       return json({ kind: 'admin', id: 0, name: '지원팀 담당자', role: '담당자', factory_id: null });
     }
+    if (path === '/api/posts') { if (method === 'GET') return json(hardLines()); return setHard(Number(body.id), !!body.hard) ? json({ ok: true }) : json({ error: '라인을 찾을 수 없습니다' }, 404); }
     if (path === '/api/staffing') {
       if (method === 'GET') return json(staffingWeek(u.searchParams.get('date') ?? todaySeoul()));
       let who = '관리자'; try { const r = localStorage.getItem('lb_role'); if (r) who = (JSON.parse(r) as { name: string }).name; } catch { /* 저장소 없음 */ }
