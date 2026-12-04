@@ -137,6 +137,14 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const planBy = new Map((d.schedule ?? []).map((x) => [x.date, x.plan]));
   const asgBy = new Map<string, Data['assignments']>(); for (const a of d.assignments) asgBy.set(a.date, [...(asgBy.get(a.date) ?? []), a]);
   const home = d.homeFactory ?? '';
+  // 승인된 「대체 근무가 어려운 날」: 그날 쉬는 날이면 부탁이 오지 않는다고 적어 준다
+  const noRules = (d.unavailable ?? []).filter((u) => u.status === '승인');
+  const noAsk = (date: string): string => {
+    const hit = noRules.filter((u) => u.kind === '날짜' ? u.date === date : u.weekday === wdOf(date));
+    if (!hit.length) return '';
+    const shifts = new Set(hit.map((u) => u.shift));
+    return shifts.has(null) || (shifts.has('주간') && shifts.has('야간')) ? '대체 근무 부탁이 오지 않아요' : `${[...shifts][0]} 대체 부탁은 오지 않아요`;
+  };
   const dayView = (date: string): DayView => {
     const plan = planBy.get(date) ?? null; const as = asgBy.get(date) ?? []; const at = attBy.get(date); const lvx = leaveBy.get(date);
     const future = date >= d.today;
@@ -151,7 +159,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
       return { ...base, mark: s, tone: s === '주간' ? 'day' : 'night', big: `${s} 근무`, place: `${a.factory} ${a.post}`, note: plan === '휴무' ? '대체 근무' : home && a.factory !== home ? '다른 공장 지원' : '', product: a.product, shift: s, canLeave: future };
     }
     if (plan === '주간' || plan === '야간') return { ...base, mark: plan, tone: plan === '주간' ? 'day' : 'night', big: `${plan} 근무`, place: home || '소속 공장', note: '', lineTbd: true, shift: plan, canLeave: future };
-    if (plan === '휴무') return { ...base, mark: '휴무', tone: 'off', big: '쉬는 날', place: '', note: '' };
+    if (plan === '휴무') return { ...base, mark: '휴무', tone: 'off', big: '쉬는 날', place: '', note: noAsk(date) };
     return { ...base, mark: '—', tone: 'off', big: '근무 없음', place: '', note: '배치되면 알림이 와요' };
   };
   const weekFrom = (d.schedule?.[0]?.date) ?? d.week.from;
@@ -183,7 +191,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
               </span>
               <span className={`w-[76px] h-11 shrink-0 rounded-lg inline-flex items-center justify-center text-[18px] font-bold whitespace-nowrap ${c.className}`} style={c.style}>{v.mark}</span>
               <span className="flex-1 min-w-0">
-                <span className="block text-[18px] font-semibold leading-snug break-keep">{v.place || v.big}</span>
+                <span className="block text-[18px] font-semibold leading-snug break-keep">{(v.place || v.big).replace(/-/g, '\u2011')}</span>
                 {v.note && <span className="block text-[16px] text-ink-2 leading-snug break-keep">{v.note}</span>}
               </span>
             </li>
@@ -324,7 +332,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
 
           <section aria-labelledby="un-h" className="flex flex-col gap-3">
             <h2 id="un-h" className="text-[22px] font-bold">대체 근무가 어려운 날</h2>
-            <p className="text-[17px] text-ink-2 leading-relaxed">병원이나 학원처럼 미리 정해진 날이 있으면 알려 주세요. 다음 달 근무표를 짤 때 빼 드려요.</p>
+            <p className="text-[17px] text-ink-2 leading-relaxed">병원이나 학원처럼 미리 정해진 날이 있으면 알려 주세요. 승인되면 그날은 대체 근무 부탁이 오지 않고, 다음 달 근무표를 짤 때도 빼 드려요.</p>
             {!unOpen && <button type="button" onClick={() => setUnOpen(true)} className="h-14 rounded-xl border-2 border-line bg-white text-[19px] font-bold">어려운 날 알리기</button>}
             {unOpen && (
               <form onSubmit={submitUnavailable} className="rounded-2xl border border-line bg-white p-4 flex flex-col gap-5">

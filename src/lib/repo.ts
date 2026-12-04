@@ -211,12 +211,15 @@ function rankContext(date: string, shift: Shift, factoryId: number, db: DB) {
     LEFT JOIN board_posts bp ON bp.board_id=a.board_id AND bp.post_id=a.post_id WHERE b.factory_id=? AND b.date>=? AND b.date<?`).all(factoryId, since, date) as { personId: number; postId: number; product: string | null }[];
   const today = new Set((db.prepare('SELECT a.person_id FROM assignments a JOIN boards b ON b.id=a.board_id WHERE b.date=?').all(date) as { person_id: number }[]).map((r) => r.person_id));
   // 오늘 결근·연차·병가로 빠진 사람은 다른 자리 후보로도 올리지 않는다 (지각·조퇴 등 기록만 한 사람은 그대로 근무 중이라 위에서 이미 걸러진다)
-  for (const r of db.prepare("SELECT person_id FROM attendance WHERE date=? AND kind IN ('결근','연차','병가')").all(date) as { person_id: number }[]) today.add(r.person_id);
+  for (const r of db.prepare("SELECT person_id FROM attendance WHERE date=? AND kind IN ('결근','연차','병가','경조사','반차')").all(date) as { person_id: number }[]) today.add(r.person_id);
+  // 본인이 「대체 근무가 어려운 날」로 알리고 승인된 날·요일은 이미 짜 둔 표에서도 대체 요청·자동 배치 후보로 올리지 않는다
+  const rules = approvedUnavailable(db); const unavail = new Set<number>();
+  for (const [pid, rs] of rules) if (isUnavailable(rs, date, shift)) { unavail.add(pid); today.add(pid); }
   // 반차·조퇴·교육으로 자리를 비우고 요청을 보낸 사람도 그날은 뺀다 (자리에서 빠졌으면 요청 기록이 있다)
   for (const r of db.prepare("SELECT DISTINCT r.vacated_person_id person_id FROM requests r JOIN boards b ON b.id=r.board_id WHERE b.date=? AND r.vacated_person_id IS NOT NULL").all(date) as { person_id: number }[]) today.add(r.person_id);
   const recent = new Map<number, number>();
   for (const r of db.prepare(`SELECT a.person_id FROM assignments a JOIN boards b ON b.id=a.board_id WHERE a.source='대체' AND b.date>=? AND b.date<?`).all(recentSince, date) as { person_id: number }[]) recent.set(r.person_id, (recent.get(r.person_id) ?? 0) + 1);
-  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours, warnHours: st.week_limit_warn === 1, womenPosts: womenPosts(db) };
+  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours, warnHours: st.week_limit_warn === 1, womenPosts: womenPosts(db), unavail };
 }
 
 /** 라인별 "+ 이름" 추천: 그 라인 경험자 중 오늘 투입 가능한 사람 */
@@ -403,13 +406,39 @@ export function requestUnavailable(personId: number, r: { kind: '날짜' | '요�
 const UNAVAIL_SELECT = 'SELECT u.*, p.name, p.grp, p.work_type FROM unavailable u JOIN people p ON p.id=u.person_id';
 export function myUnavailable(personId: number, db: DB = getDb()): UnavailRow[] { return db.prepare(`${UNAVAIL_SELECT} WHERE u.person_id=? ORDER BY u.created_at DESC LIMIT 30`).all(personId) as UnavailRow[]; }
 export function pendingUnavailable(db: DB = getDb()): UnavailRow[] { return db.prepare(`${UNAVAIL_SELECT} WHERE u.status='신청' ORDER BY u.created_at`).all() as UnavailRow[]; }
-export function decideUnavailable(id: number, approve: boolean, reply: string | null, by: string, db: DB = getDb()): { ok: boolean; message: string } {
+export function decideUnavailable(id: number, approve: boolean, reply: string | null, by: string, db: DB = getDb(), today: string = todaySeoul()): { ok: boolean; message: string; cancelled?: number; clashes?: string[] } {
   const r = db.prepare(`${UNAVAIL_SELECT} WHERE u.id=?`).get(id) as UnavailRow | undefined;
   if (!r || r.status !== '신청') return { ok: false, message: '이미 처리된 신청입니다' };
   db.prepare("UPDATE unavailable SET status=?, reply=?, decided_by=?, decided_at=datetime('now','localtime') WHERE id=?").run(approve ? '승인' : '거절', reply?.trim() || null, by, id);
   const what = describeUnavail(r);
   sendMessage(r.person_id, '근태', `[불가일 ${approve ? '승인' : '거절'}] ${what}${reply?.trim() ? ` — ${reply.trim()}` : ''}`, '/me', db);
-  return { ok: true, message: approve ? `승인했습니다. 근무표를 짤 때 ${what}은 뺍니다.` : '거절했습니다.' };
+  if (!approve) return { ok: true, message: '거절했습니다.' };
+  const { cancelled, resent, clashes } = applyUnavailable(r, db, today);
+  const parts = [`승인했습니다. ${what}에는 대체 요청을 보내지 않고, 월 근무표를 짤 때도 뺍니다.`];
+  if (cancelled) parts.push(resent ? `기다리던 대체 요청 ${cancelled}건은 취소하고 다음 후보 ${resent}명에게 다시 보냈습니다.` : `기다리던 대체 요청 ${cancelled}건은 취소했습니다. 같은 자리에 다른 분께 간 요청은 그대로 기다립니다.`);
+  if (clashes.length) parts.push(`이미 표에 들어간 날이 있습니다: ${clashes.join(', ')}. 그 표에서 직접 바꿔 주세요.`);
+  return { ok: true, message: parts.join(' '), cancelled, clashes };
+}
+/** 승인된 불가일을 이미 짜 둔 앞날에도 적용한다.
+ *  그 사람에게 가 있던(아직 답 안 한) 대체 요청은 취소하고, 그 자리에 기다리는 요청이 하나도 안 남으면 다음 후보에게 다시 보낸다.
+ *  이미 표에 배치된 날은 마음대로 빼지 않고 담당자에게 알려 준다. */
+function applyUnavailable(r: UnavailRow, db: DB, today: string): { cancelled: number; resent: number; clashes: string[] } {
+  const rule = [r];
+  const pend = db.prepare(`SELECT q.id, q.board_id, q.post_id, q.vacated_person_id, b.date, b.shift, b.status FROM requests q JOIN boards b ON b.id=q.board_id
+    WHERE q.person_id=? AND q.status='발송' AND b.date>=?`).all(r.person_id, today) as { id: number; board_id: number; post_id: number; vacated_person_id: number | null; date: string; shift: Shift; status: string }[];
+  const hit = pend.filter((q) => isUnavailable(rule, q.date, q.shift));
+  const cancel = db.prepare("UPDATE requests SET status='취소', responded_at=datetime('now','localtime') WHERE id=?");
+  for (const q of hit) cancel.run(q.id);
+  const redo = new Map<string, typeof hit[number]>(); for (const q of hit) redo.set(`${q.board_id}|${q.post_id}`, q);
+  let resent = 0;
+  for (const q of redo.values()) {
+    const waiting = (db.prepare("SELECT COUNT(*) c FROM requests WHERE board_id=? AND post_id=? AND status='발송'").get(q.board_id, q.post_id) as { c: number }).c;
+    if (!waiting && q.status !== '확정') resent += sendRequests(q.board_id, q.post_id, q.vacated_person_id, db).sent;
+  }
+  const asg = db.prepare(`SELECT b.date, b.shift, f.name factory FROM assignments a JOIN boards b ON b.id=a.board_id JOIN factories f ON f.id=b.factory_id
+    WHERE a.person_id=? AND b.date>=? ORDER BY b.date, b.shift`).all(r.person_id, today) as { date: string; shift: Shift; factory: string }[];
+  const clashes = asg.filter((a) => isUnavailable(rule, a.date, a.shift)).map((a) => `${fmtKo(a.date)} ${a.shift} ${a.factory}`);
+  return { cancelled: hit.length, resent, clashes };
 }
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 export function describeUnavail(r: { kind: '날짜' | '요일'; date: string | null; weekday: number | null; shift: Shift | null }): string {
@@ -501,7 +530,7 @@ export function sendRequests(boardId: number, postId: number, vacatedId: number 
   if (only) {
     const hit = ranked.find((c) => c.personId === only);
     const who = db.prepare('SELECT name FROM people WHERE id=?').get(only) as { name: string } | undefined;
-    ranked = asked.has(only) || !who ? [] : [hit ?? { personId: only, name: who.name, score: 0, reasons: ['담당자가 고름'] }];
+    ranked = asked.has(only) || !who ? [] : [hit ?? { personId: only, name: who.name, score: 0, reasons: ctx.unavail.has(only) ? ['담당자가 고름', '본인이 어려운 날로 알린 날'] : ['담당자가 고름'] }];
   }
   const expires = new Date(Date.now() + getSettings(db).expiry_minutes * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
   const fac = factoryName(b.factory_id, db);

@@ -3,7 +3,7 @@ import { openDb } from '../src/lib/db';
 import { addPerson, removePerson, cancelRequests, getSettings, setSettings, weekHoursFor, needFor, setNeed, setProduct, clearVacancy, ensureBoard, getBoard as getBoardRaw, copyPrevious, isVacantPost, isWeekend, respond, sendRequests, setAttendance, setStopped, proposeBoard, confirmBoard } from '../src/lib/repo';
 import { periodFor } from '../src/lib/attendance-xlsx';
 import { personSkills, setSkill, requestVacancies, loginAccount, personByPhone, myWork, ensureToken, requestLeave, decideLeave, pendingLeaves, adminInbox, returnBoard, proposeBoard as propose2 } from '../src/lib/repo';
-import { autoFill, revertProposal, EDIT_ACTIONS } from '../src/lib/repo';
+import { autoFill, revertProposal, EDIT_ACTIONS, requestUnavailable, decideUnavailable } from '../src/lib/repo';
 import { parseSession, sessionCookie, meCookie, parseMe } from '../src/lib/auth';
 import { addDays, groupsOn } from '../src/lib/shift';
 import { CAN } from '../src/lib/rules';
@@ -303,6 +303,53 @@ describe('후보 제외', () => {
     db.prepare("DELETE FROM requests").run();
     db.prepare("INSERT INTO attendance (date, shift, person_id, kind) VALUES ('2026-10-21','주간',2,'연차')").run();
     expect(sendRequests(b.id, s3.id, 1, db).candidates.map((c) => c.name)).not.toContain('김순자');
+  });
+});
+
+describe('대체 근무가 어려운 날', () => {
+  /** 2026-10-14에 김순자가 S-3에 선 기록을 넣어 후보가 되게 한다 */
+  function setup() {
+    const db = memDb();
+    db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-14','주간',2,'확정')").run();
+    db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (3,36,'신광야950')").run();
+    db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력')").run();
+    const b = getBoard('2026-10-21', '주간', 2, db);
+    return { db, b, s3: b.posts.find((p) => p.code === 'S-3')! };
+  }
+  it('승인된 날·요일에는 이미 짜 둔 표에서도 대체 요청 후보가 아니다. 승인 전(신청 중)에는 그대로 후보다', () => {
+    const { db, b, s3 } = setup();
+    const u = requestUnavailable(2, { kind: '요일', weekday: 3, shift: '주간' }, db); // 2026-10-21은 수요일
+    expect(sendRequests(b.id, s3.id, 1, db).candidates.map((c) => c.name)).toContain('김순자');
+    cancelRequests(b.id, s3.id, null, db); db.prepare('DELETE FROM requests').run();
+    decideUnavailable(u.id!, true, null, '팀장', db, '2026-10-20');
+    expect(sendRequests(b.id, s3.id, 1, db).candidates.map((c) => c.name)).not.toContain('김순자');
+    // 야간만 어렵다고 했으면 주간 요청은 그대로 간다
+    cancelRequests(b.id, s3.id, null, db); db.prepare('DELETE FROM requests').run();
+    db.prepare("UPDATE unavailable SET shift='야간'").run();
+    expect(sendRequests(b.id, s3.id, 1, db).candidates.map((c) => c.name)).toContain('김순자');
+  });
+  it('승인하면 기다리던 그날 요청은 취소하고 다음 후보에게 다시 보내며, 이미 배치된 날은 알려 준다', () => {
+    const { db, b, s3 } = setup();
+    const sent = sendRequests(b.id, s3.id, 1, db);
+    expect(sent.candidates.map((c) => c.name)).toEqual(['김순자']);
+    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, gender, home_factory_id) VALUES (4,'이영희','C','교대','협력사 C조','F',2)").run();
+    db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,4,'이력')").run();
+    db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (9,'2026-10-28','주간',2,'초안')").run();
+    db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (9,36,2,'자동')").run();
+    const u = requestUnavailable(2, { kind: '요일', weekday: 3, shift: null }, db);
+    const r = decideUnavailable(u.id!, true, null, '팀장', db, '2026-10-20');
+    expect(r.cancelled).toBe(1);
+    expect(r.message).toContain('다음 후보 1명에게 다시 보냈습니다');
+    expect(r.clashes).toHaveLength(1);
+    expect(r.message).toContain('이미 표에 들어간 날');
+    const rows = db.prepare('SELECT person_id, status FROM requests ORDER BY id').all() as { person_id: number; status: string }[];
+    expect(rows).toEqual([{ person_id: 2, status: '취소' }, { person_id: 4, status: '발송' }]);
+  });
+  it('담당자가 그 사람을 콕 집어 보내면 보내되, 어려운 날이라고 이유에 남긴다', () => {
+    const { db, b, s3 } = setup();
+    const u = requestUnavailable(2, { kind: '날짜', date: '2026-10-21' }, db); decideUnavailable(u.id!, true, null, '팀장', db, '2026-10-20');
+    const r = sendRequests(b.id, s3.id, null, db, 2);
+    expect(r.sent).toBe(1); expect(r.candidates[0].reasons).toContain('본인이 어려운 날로 알린 날');
   });
 });
 
