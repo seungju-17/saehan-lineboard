@@ -37,7 +37,7 @@ export function Inbox({ initial }: { initial: { pending: LeaveRow[]; pendingUnav
       {note && <div role="status" className="bg-ok-bg text-ok rounded-lg px-4 py-3 font-semibold">{note}</div>}
       <section className="bg-white border border-line rounded-xl">
         <h2 className="px-5 pt-4 pb-2 text-[15px] font-semibold">휴가 신청</h2>
-        {d.pending.length === 0 ? <p className="px-5 pb-5 text-sm text-ink-3">기다리는 신청이 없습니다. 근무자가 폰에서 연차·반차·병가를 신청하면 여기에 쌓입니다.</p> : (
+        {d.pending.length === 0 ? <p className="px-5 pb-5 text-sm text-ink-3">기다리는 신청이 없습니다. 근무자가 폰 「쉬는 날」 탭에서 날짜와 이유(병원·경조사·개인 사정 등)를 골라 신청하면 여기에 쌓입니다.</p> : (
           <ul className="divide-y divide-line-2">
             {d.pending.map((l) => { const gc = groupColor(l.grp, l.work_type); return (
               <li key={l.id} className="px-5 py-4 flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -58,7 +58,7 @@ export function Inbox({ initial }: { initial: { pending: LeaveRow[]; pendingUnav
       </section>
       <section className="bg-white border border-line rounded-xl">
         <h2 className="px-5 pt-4 pb-2 text-[15px] font-semibold">불가일 신청 <span className="text-sm font-normal text-ink-3">승인하면 그날·그 요일에는 대체 요청을 보내지 않고, 월 근무표를 짤 때도 뺍니다</span></h2>
-        {pu.length === 0 ? <p className="px-5 pb-5 text-sm text-ink-3">기다리는 신청이 없습니다. 근무자가 폰 「근태」 탭에서 못 나오는 날이나 요일을 미리 알리면 여기에 쌓입니다.</p> : (
+        {pu.length === 0 ? <p className="px-5 pb-5 text-sm text-ink-3">기다리는 신청이 없습니다. 근무자가 폰 「쉬는 날」 탭의 「어려운 날 알리기」로 대체 근무가 어려운 날이나 요일을 알리면 여기에 쌓입니다.</p> : (
           <ul className="divide-y divide-line-2">
             {pu.map((u) => { const gc = groupColor(u.grp, u.work_type); return (
               <li key={u.id} className="px-5 py-4 flex flex-wrap items-center gap-x-5 gap-y-3">

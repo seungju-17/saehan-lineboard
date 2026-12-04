@@ -6,6 +6,7 @@ import type { GenResult } from '@/lib/planner';
 import { todaySeoul, type Shift } from '@/lib/shift';
 import { useSession } from '@/lib/use-session';
 import { CAN } from '@/lib/rules';
+import { MonthUpload } from '@/components/settings';
 
 const FACTORIES = [[1, '1공장'], [2, '2공장']] as const;
 const WD = ['월', '화', '수', '목', '금', '토', '일'];
@@ -24,6 +25,12 @@ export function MonthBoard(): React.ReactElement {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- 조회 결과 반영
   useEffect(() => { load(); }, [load]);
   const shiftMonth = (n: number): void => { const y = +month.slice(0, 4), m = +month.slice(5, 7) - 1 + n; const d = new Date(Date.UTC(y, m, 1)); setMonth(d.toISOString().slice(0, 7)); setFlash(null); };
+  const [upOpen, setUpOpen] = useState(false);
+  const [lines, setLines] = useState<{ factory: number; code: string; name: string }[] | null>(null);
+  async function openUpload(): Promise<void> {
+    setUpOpen((v) => !v);
+    if (!lines) { const r = await fetch('/api/posts'); if (r.ok) setLines((await r.json() as { factory: number; code: string; name: string }[]).map((x) => ({ factory: x.factory, code: x.code, name: x.name }))); }
+  }
   async function run(action: 'generate' | 'confirm', mode?: 'fill' | 'redo'): Promise<void> {
     if (action === 'confirm' && !window.confirm(`${+month.slice(5, 7)}월 ${FACTORIES.find(([id]) => id === factory)?.[1]} 표를 모두 확정하고 근무자에게 알림을 보냅니다.`)) return;
     if (mode === 'redo' && !window.confirm('자동으로 넣었던 자리를 모두 지우고 다시 짭니다. 사람이 직접 넣은 자리는 그대로 둡니다.')) return;
@@ -70,12 +77,18 @@ export function MonthBoard(): React.ReactElement {
         <span className="inline-flex items-center h-8 px-2.5 rounded bg-ok-bg text-ok">확정 <b className="ml-1">{tot.confirmed}</b></span>
         {tot.vacant > 0 && <span className="inline-flex items-center h-8 px-2.5 rounded bg-vac text-white font-semibold">빈 자리 {tot.vacant}</span>}
         {CAN.manage(role) && <span className="ml-auto flex flex-wrap items-center gap-2">
-          <Link href="/settings" className="h-10 px-3.5 inline-flex items-center rounded-md border border-line bg-white text-[14px] text-ink-2 hover:text-ink hover:border-ink-3">생산 계획·근무표 올리기</Link>
-          <button onClick={() => run('generate', 'fill')} disabled={busy} className="h-10 px-4 rounded-md bg-brand text-white text-[14px] font-semibold hover:bg-brand-2 disabled:opacity-40">{busy ? '처리 중…' : '이 달 근무표 짜기'}</button>
-          <button onClick={() => run('generate', 'redo')} disabled={busy} className="h-10 px-3.5 rounded-md border border-line bg-white text-[14px] text-ink-2 hover:text-ink hover:border-ink-3 disabled:opacity-40">자동 자리 다시 짜기</button>
+          <button type="button" onClick={openUpload} aria-expanded={upOpen} className={`h-10 px-3.5 inline-flex items-center rounded-md border text-[14px] ${upOpen ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-2 hover:text-ink hover:border-ink-3'}`}>생산 계획·근무표 올리기</button>
+          {/* 단계에 맞는 단추 하나만: 아직 짠 표가 없으면 「짜기」, 짠 뒤에는 빈 자리만 채우기. 처음부터 다시는 작은 글씨로. */}
+          {tot.drafted + tot.confirmed === 0
+            ? <button onClick={() => run('generate', 'fill')} disabled={busy} className="h-10 px-4 rounded-md bg-brand text-white text-[14px] font-semibold hover:bg-brand-2 disabled:opacity-40">{busy ? '처리 중…' : '이 달 근무표 짜기'}</button>
+            : <>
+                {tot.vacant > 0 && <button onClick={() => run('generate', 'fill')} disabled={busy} title="이미 넣은 사람은 그대로 두고 비어 있는 자리만 채웁니다" className="h-10 px-4 rounded-md bg-brand text-white text-[14px] font-semibold hover:bg-brand-2 disabled:opacity-40">{busy ? '처리 중…' : `빈 자리 ${tot.vacant}곳 채우기`}</button>}
+                <button onClick={() => run('generate', 'redo')} disabled={busy} title="자동으로 넣었던 자리를 지우고 처음부터 다시 짭니다. 사람이 직접 넣은 자리는 그대로 둡니다." className="h-10 px-2.5 rounded-md text-[14px] text-ink-2 underline-offset-2 hover:underline hover:text-ink disabled:opacity-40">자동 배치 처음부터 다시</button>
+              </>}
           <button onClick={() => run('confirm')} disabled={busy || tot.drafted === 0} className="h-10 px-4 rounded-md bg-ok text-white text-[14px] font-semibold hover:brightness-95 disabled:opacity-40">이 달 확정 · 알림</button>
         </span>}
       </div>
+      {upOpen && (lines ? <MonthUpload lines={lines} onApplied={() => { void load(); }} /> : <p className="text-sm text-ink-3">불러오는 중…</p>)}
       {flash && <div role="status" className="rounded-lg bg-brand-soft text-brand px-4 py-3 text-sm">{flash}</div>}
       <div className="bg-white border border-line rounded-xl overflow-hidden">
         <div className="grid grid-cols-7 text-center text-xs text-ink-3 border-b border-line">{WD.map((w, i) => <div key={w} className={`py-2 ${i === 5 ? 'text-brand' : i === 6 ? 'text-vac' : ''}`}>{w}</div>)}</div>

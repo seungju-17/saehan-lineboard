@@ -66,11 +66,9 @@ export function Staffing(): React.ReactElement {
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line border border-line rounded-xl overflow-hidden">
-        <Stat label="모자라는 인원" value={sum.shortW + sum.shortAny} unit="명" tone={sum.shortW + sum.shortAny ? 'vac' : undefined} note={sum.shortW + sum.shortAny ? `교대별 합계 · 여(품질검사) ${sum.shortW} · 남녀 무관 ${sum.shortAny}` : '이번 주는 모자라지 않습니다'} />
-        <Stat label="아직 요청 안 한 인원" value={sum.toReq} unit="명" tone={sum.toReq ? 'vac' : undefined} note={sum.weekendShort ? `주말 부족 ${sum.weekendShort}명은 먼저 요청하세요` : '업체 요청 중인 인원은 뺐습니다'} />
+      <dl className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-line border border-line rounded-xl overflow-hidden">
+        <Stat label="요청해야 할 인원" value={sum.toReq} unit="명" tone={sum.toReq ? 'vac' : undefined} note={sum.shortW + sum.shortAny === 0 ? '이번 주는 모자라지 않습니다' : sum.toReq === 0 ? `모자라는 ${sum.shortW + sum.shortAny}명은 모두 업체에 요청했습니다` : `모자라는 ${sum.shortW + sum.shortAny}명 중 아직 요청 안 한 인원 · 여(품질검사) ${sum.shortW}${sum.weekendShort ? ` · 주말 ${sum.weekendShort}명 먼저` : ''}`} />
         <Stat label="업체 확정 기다림" value={sum.pending} unit="건" tone={sum.overdue ? 'vac' : sum.pending ? 'wait' : undefined} note={sum.overdue ? `${sum.overdue}건은 마감(근무 7일 전)이 지났습니다` : '근무 7일 전까지 확정받습니다'} />
-        <Stat label="남는 인원" value={sum.spare} unit="명" note="교대별 합계 · 다른 공장 지원이나 휴무로" />
       </dl>
 
       {flash && <div role="status" className={`rounded-lg px-4 py-2.5 text-[14px] font-semibold ${flash.ok ? 'bg-ok-bg text-ok' : 'bg-vac-bg text-vac'}`}>{flash.text}</div>}

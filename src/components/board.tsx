@@ -27,8 +27,8 @@ export function Board(): React.ReactElement {
   const [cal, setCal] = useState(false);
   const [noteEdit, setNoteEdit] = useState(false);
   const [query, setQuery] = useState('');
-  // 엑셀처럼 모든 라인을 보여 주되, 「쉬는 라인 접기」를 켜면 오늘 안 돌리는 라인은 숨긴다 (브라우저에 기억)
-  const [hideIdle, setHideIdle] = useState<boolean>(() => { try { return localStorage.getItem('lb_hide_idle') === '1'; } catch { return false; } });
+  // 오늘 안 돌리는 라인(제품·사람 없음)은 처음부터 접어 둔다. 구역 머리의 「펼치기」로 열고, 고른 것은 브라우저에 기억한다.
+  const [hideIdle, setHideIdle] = useState<boolean>(() => { try { return localStorage.getItem('lb_hide_idle') !== '0'; } catch { return true; } });
   const toggleIdle = (): void => { setHideIdle((v) => { try { localStorage.setItem('lb_hide_idle', v ? '0' : '1'); } catch { /* 저장 못 해도 동작 */ } return !v; }); };
   const popRef = useRef<HTMLDivElement>(null);
 
@@ -177,11 +177,11 @@ export function Board(): React.ReactElement {
           <Seg value={String(factory)} options={FACTORIES.map(([id, n]) => [String(id), n])} onChange={(v) => setFactory(Number(v))} />
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
-          <button onClick={toggleIdle} aria-pressed={hideIdle} className={`h-9 px-3 inline-flex items-center rounded-md border text-sm ${hideIdle ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-2 hover:text-ink hover:border-ink-3'}`}>{hideIdle ? '모든 라인 보기' : '쉬는 라인 접기'}</button>
-          <a href={`/print?${q}`} target="_blank" className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">인쇄</a>
-          <a href={`/api/board/export?${q}`} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">엑셀</a>
-          <a href={`/notice?date=${date}&shift=${shift}`} target="_blank" title={shift === '야간' ? '오늘 야간 → 다음날 주간(다음날이 주말이면 그날 야간까지) 부서별 근무자 배치 안내문' : '이 주간 근무의 부서별 근무자 배치 안내문'} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">배치 안내문</a>
-          <a href={`/api/attendance/export?month=${date.slice(0, 7)}&factory=${factory}`} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">월 근태표</a>
+          <ExportMenu items={[
+            { href: `/print?${q}`, label: '인쇄', sub: '이 표를 A4 한 장으로', blank: true },
+            { href: `/notice?date=${date}&shift=${shift}`, label: '배치 안내문', sub: shift === '야간' ? '오늘 야간 → 다음날 주간, 부서별' : '이 주간 근무, 부서별', blank: true },
+            { href: `/api/board/export?${q}`, label: '엑셀 파일', sub: '이 표를 .xlsx로 내려받기' },
+          ]} />
           {!locked && <button onClick={requestAll} disabled={busy || vacantCount === 0} title="필요 인원보다 적은 라인마다 후보에게 대체 요청을 보냅니다" className="h-11 px-4 rounded-md border border-brand/30 bg-white text-[15px] font-semibold text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-40">빈 자리 요청 보내기{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
           <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '그날 출근하는 사람(근무조·주간고정·임시) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>
         </div>
@@ -207,7 +207,7 @@ export function Board(): React.ReactElement {
             return (
             <tbody key={g.name}>
               <tr><td colSpan={4} className="pl-4 sm:pl-5 pr-4 pt-3 pb-1.5" style={{ background: zoneColor(g.name).band }}><div className="flex items-center gap-3 text-[13px] font-bold" style={{ color: zoneColor(g.name).ink }}>{g.name}<span className="font-normal text-ink-2">{g.posts.filter((p) => (byPost.get(p.id)?.length ?? 0) > 0).length ? `${g.posts.reduce((n, p) => n + (byPost.get(p.id)?.length ?? 0), 0)}명` : ''}</span>
-                {collapse && <span className="font-normal text-ink-3">쉬는 라인 {idleCount}개 접힘</span>}
+                {idleCount > 0 && <button type="button" onClick={toggleIdle} aria-expanded={!hideIdle} className="font-normal text-ink-2 underline-offset-2 hover:underline hover:text-ink">{collapse ? `쉬는 라인 ${idleCount}개 접힘 · 펼치기` : `쉬는 라인 ${idleCount}개 · 접기`}</button>}
               </div></td></tr>
               {shown.map((p) => {
                 const ppl = byPost.get(p.id) ?? [];
@@ -402,6 +402,33 @@ function Rail({ board, date, shift, factory, onCancel }: { board: BoardT | null;
         </div>
       </section>
     </aside>
+  );
+}
+
+/** 「내보내기 ▾」: 인쇄·배치 안내문·엑셀을 한 단추에 모은다. 바깥을 누르거나 Esc로 닫힌다. */
+function ExportMenu({ items }: { items: { href: string; label: string; sub: string; blank?: boolean }[] }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent): void => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', close);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="h-11 px-4 inline-flex items-center gap-1.5 rounded-md border border-line bg-white text-[15px] text-ink-2 hover:text-ink hover:border-ink-3">내보내기 <span aria-hidden className="text-[11px]">▾</span></button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-full mt-1 z-30 w-60 rounded-lg border border-line bg-white py-1 shadow-lg">
+          {items.map((it) => (
+            <a key={it.label} role="menuitem" href={it.href} target={it.blank ? '_blank' : undefined} onClick={() => setOpen(false)} className="block px-4 py-2.5 hover:bg-ground">
+              <span className="block text-[15px] font-semibold text-ink">{it.label}</span>
+              <span className="block text-[13px] text-ink-2">{it.sub}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

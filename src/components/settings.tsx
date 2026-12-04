@@ -6,17 +6,18 @@ import { monthTemplate, parseMonthSheet, type ImportSummary, type MonthRow, type
 import type { HardLine, ProductRow } from '@/lib/repo';
 import { fmtKo, todaySeoul } from '@/lib/shift';
 
-const FIELDS: { key: keyof Settings; label: string; unit: string; help: string; min: number; max: number }[] = [
+/** choices가 있으면 숫자 대신 고르는 단추로 보여 준다(0·1처럼 뜻을 외워야 하는 값) */
+const FIELDS: { key: keyof Settings; label: string; unit: string; help: string; min: number; max: number; choices?: [number, string][] }[] = [
   { key: 'expiry_minutes', label: '대체 요청 만료', unit: '분', help: '이 시간 안에 답이 없으면 요청이 만료되고 「다음 후보에게」를 누를 수 있습니다.', min: 5, max: 240 },
   { key: 'shift_hours', label: '한 교대 근무시간', unit: '시간', help: '이번 주 근무시간을 셀 때 교대 한 번을 몇 시간으로 보는지. 3조 2교대는 보통 12시간입니다.', min: 4, max: 24 },
   { key: 'week_max_hours', label: '주 최대 근무시간', unit: '시간', help: '이번 주 근무시간에 한 교대를 더하면 이 값을 넘는 사람은 대체 후보에서 뺍니다. 근로기준법 기본값은 52시간입니다. 회사 규정이 있으면 그 값으로 바꾸세요.', min: 12, max: 84 },
-  { key: 'week_limit_warn', label: '주 최대 시간을 넘으면', unit: '0 막기 · 1 경고', help: '0이면 넘는 사람을 후보와 자동 배치에서 뺍니다. 1이면 빼지 않고 맨 뒤에 「주 N시간 넘음」으로 표시합니다. 24시간 공장이라 막으면 사람이 모자랄 때 쓰되, 연장근로 한도(근로기준법)를 지키는 일은 회사 몫입니다.', min: 0, max: 1 },
+  { key: 'week_limit_warn', label: '주 최대 시간을 넘으면', unit: '', help: '「후보에서 빼기」는 넘는 사람을 대체 후보와 자동 배치에서 뺍니다. 「경고만」은 빼지 않고 맨 뒤에 「주 N시간 넘음」으로 표시합니다. 24시간 공장이라 사람이 모자랄 때 쓰되, 연장근로 한도(근로기준법)를 지키는 일은 회사 몫입니다.', min: 0, max: 1, choices: [[0, '후보에서 빼기'], [1, '경고만']] },
   { key: 'max_consecutive_days', label: '연속 근무 최대 일수', unit: '일', help: '월 근무표를 짤 때 이 일수를 넘겨 연달아 서게 하지 않습니다. 3조 2교대는 보통 4일 근무 뒤 휴무입니다.', min: 2, max: 14 },
-  { key: 'fair_night', label: '야간 형평', unit: '', help: '1이면 이번 달 야간을 많이 선 사람을 야간 자리에서 뒤로 미룹니다. 0이면 숙련·경험만 봅니다.', min: 0, max: 1 },
-  { key: 'fair_weekend', label: '주말 형평', unit: '', help: '1이면 이번 달 주말에 많이 선 사람을 주말 자리에서 뒤로 미룹니다.', min: 0, max: 1 },
+  { key: 'fair_night', label: '야간 형평', unit: '', help: '켜면 이번 달 야간을 많이 선 사람을 야간 자리에서 뒤로 미룹니다. 끄면 숙련·경험만 봅니다.', min: 0, max: 1, choices: [[1, '켜기'], [0, '끄기']] },
+  { key: 'fair_weekend', label: '주말 형평', unit: '', help: '켜면 이번 달 주말에 많이 선 사람을 주말 자리에서 뒤로 미룹니다.', min: 0, max: 1, choices: [[1, '켜기'], [0, '끄기']] },
 ];
 
-export function SettingsForm({ initial, lines = [] }: { initial: Settings; lines?: { factory: number; code: string; name: string }[] }): React.ReactElement {
+export function SettingsForm({ initial }: { initial: Settings; lines?: { factory: number; code: string; name: string }[] }): React.ReactElement {
   const [v, setV] = useState<Settings>(initial);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,11 +38,17 @@ export function SettingsForm({ initial, lines = [] }: { initial: Settings; lines
       <section className="bg-white border border-line rounded-xl divide-y divide-line-2">
         {FIELDS.map((f) => (
           <div key={f.key} className="px-5 py-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-            <label htmlFor={`s-${f.key}`} className="w-44 text-[15px] font-semibold">{f.label}</label>
-            <span className="inline-flex items-center gap-2">
-              <input id={`s-${f.key}`} type="number" min={f.min} max={f.max} value={v[f.key]} onChange={(e) => setV({ ...v, [f.key]: Number(e.target.value) })} className="h-10 w-24 rounded-md border border-line px-3 text-[15px] text-right tabular-nums" />
-              <span className="text-sm text-ink-2">{f.unit}</span>
-            </span>
+            {f.choices ? <span id={`s-${f.key}`} className="w-44 text-[15px] font-semibold">{f.label}</span> : <label htmlFor={`s-${f.key}`} className="w-44 text-[15px] font-semibold">{f.label}</label>}
+            {f.choices ? (
+              <span role="group" aria-labelledby={`s-${f.key}`} className="inline-flex h-10 p-0.5 rounded-md bg-chip">
+                {f.choices.map(([val, t]) => <button key={val} type="button" aria-pressed={v[f.key] === val} onClick={() => setV({ ...v, [f.key]: val })} className={`px-4 rounded text-[15px] ${v[f.key] === val ? 'bg-white font-semibold text-ink shadow-sm' : 'text-ink-2 hover:text-ink'}`}>{t}</button>)}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <input id={`s-${f.key}`} type="number" min={f.min} max={f.max} value={v[f.key]} onChange={(e) => setV({ ...v, [f.key]: Number(e.target.value) })} className="h-10 w-24 rounded-md border border-line px-3 text-[15px] text-right tabular-nums" />
+                <span className="text-sm text-ink-2">{f.unit}</span>
+              </span>
+            )}
             <p className="basis-full sm:basis-auto sm:flex-1 text-sm text-ink-3">{f.help}</p>
           </div>
         ))}
@@ -52,13 +59,13 @@ export function SettingsForm({ initial, lines = [] }: { initial: Settings; lines
       </div>
       <HardLines />
       <ProductNeeds />
-      <MonthUpload lines={lines} />
     </div>
   );
 }
 
 /** 월 근무표 올리기: 엑셀을 브라우저에서 읽어 미리 보여 주고, 올리면 날짜·교대·공장마다 표가 초안으로 들어간다. */
-function MonthUpload({ lines }: { lines: { factory: number; code: string; name: string }[] }): React.ReactElement {
+/** 월 근무표 화면의 「생산 계획·근무표 올리기」에서 연다. 올린 뒤 onApplied로 달력을 다시 읽는다. */
+export function MonthUpload({ lines, onApplied }: { lines: { factory: number; code: string; name: string }[]; onApplied?: () => void }): React.ReactElement {
   const [parsed, setParsed] = useState<ParseResult & { file: string } | null>(null);
   const [result, setResult] = useState<ImportSummary | { error: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,7 +84,8 @@ function MonthUpload({ lines }: { lines: { factory: number; code: string; name: 
     if (!parsed?.rows.length) return;
     setBusy(true);
     const r = await fetch('/api/import/month', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: parsed.rows satisfies MonthRow[] }) });
-    setResult(await r.json() as ImportSummary | { error: string }); setBusy(false);
+    const res = await r.json() as ImportSummary | { error: string }; setResult(res); setBusy(false);
+    if (r.ok && !('error' in res)) onApplied?.();
   }
   const boards = parsed ? new Set(parsed.rows.map((r) => `${r.date}|${r.shift}|${r.factory}`)).size : 0;
   const dates = parsed?.rows.map((r) => r.date).sort() ?? [];
@@ -114,20 +122,24 @@ function ProductNeeds(): React.ReactElement {
   const [fac, setFac] = useState(1);
   const [rows, setRows] = useState<ProductRow[] | null>(null);
   const [q, setQ] = useState('');
+  const [all, setAll] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- 공장을 바꾸면 비우고 다시 불러온다
   useEffect(() => { let on = true; setRows(null); fetch(`/api/products?factory=${fac}`).then((r) => r.json()).then((d: ProductRow[]) => { if (on) setRows(d); }); return () => { on = false; }; }, [fac]);
   async function set(name: string, need: number | null): Promise<void> {
     await fetch('/api/products', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ factory: fac, name, need }) });
     setRows((rs) => (rs ?? []).map((r) => r.name === name ? { ...r, need } : r));
   }
-  const shown = (rows ?? []).filter((r) => !q || r.name.includes(q));
+  // 대부분 1명이라 다 펼치면 칸만 많다. 보통 1명이 아니거나 직접 정한 제품만 먼저 보이고, 나머지는 찾거나 「모두 보기」로 연다.
+  const special = (r: ProductRow): boolean => r.need !== null || r.typical !== 1;
+  const shown = (rows ?? []).filter((r) => (q ? r.name.includes(q) : all || special(r)));
+  const hidden = q || all ? 0 : (rows ?? []).length - shown.length;
   return (
     <section className="bg-white border border-line rounded-xl p-5 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-[17px] font-bold">제품별 표준 인원</h2>
         <span className="inline-flex h-9 p-0.5 rounded-md bg-ground border border-line">{[1, 2].map((f) => <button key={f} type="button" onClick={() => setFac(f)} className={`px-3 rounded text-sm ${fac === f ? 'bg-white shadow-sm font-semibold text-ink' : 'text-ink-2'}`}>{f}공장</button>)}</span>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="제품 찾기…" aria-label="제품 찾기" className="h-9 px-3 border border-line bg-white rounded-md w-40 text-sm focus:border-brand" />
-        <span className="text-sm text-ink-3">최근 1년 표에 나온 제품 {rows?.length ?? '…'}개 · 비우면 기록에서 본 보통 인원을 씁니다</span>
+        <span className="text-sm text-ink-3">최근 1년 표에 나온 제품 {rows?.length ?? '…'}개 · 비우면 기록에서 본 보통 인원을 씁니다{!q && !all ? ' · 보통 1명인 제품은 접어 둠' : ''}</span>
       </div>
       {!rows ? <div className="text-sm text-ink-3">불러오는 중…</div> : (
         <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3 max-h-80 overflow-auto pr-1">
@@ -138,9 +150,10 @@ function ProductNeeds(): React.ReactElement {
               <input type="number" min={0} max={20} aria-label={`${r.name} 표준 인원`} value={r.need ?? ''} placeholder={String(r.typical)} onChange={(e) => set(r.name, e.target.value === '' ? null : Number(e.target.value))} className="ml-auto h-8 w-16 rounded-md border border-line px-2 text-sm text-right focus:border-brand" />
             </li>
           ))}
-          {shown.length === 0 && <li className="text-sm text-ink-3">해당 제품이 없습니다.</li>}
+          {shown.length === 0 && <li className="text-sm text-ink-3">{q ? '해당 제품이 없습니다.' : '모든 제품이 보통 1명입니다. 바꿀 제품은 위에서 찾아 주세요.'}</li>}
         </ul>
       )}
+      {rows && !q && (hidden > 0 || all) && <button type="button" onClick={() => setAll((v) => !v)} className="self-start h-9 px-3 rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">{all ? '보통 1명인 제품 접기' : `보통 1명인 제품 ${hidden}개도 보기`}</button>}
     </section>
   );
 }

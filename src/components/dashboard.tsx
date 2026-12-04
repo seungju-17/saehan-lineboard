@@ -64,6 +64,7 @@ export function Dashboard(): React.ReactElement {
                 <Seg value={grp} options={groups.map((g) => [g, g])} onChange={(v) => { setGrp(v); setOpen(null); }} />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 찾기" aria-label="이름 찾기" className="h-9 w-32 px-3 rounded-md border border-line text-[14px] focus:outline-none focus:border-ink-3" />
                 <button type="button" disabled={rows.length === 0} onClick={() => { const fn = FACTORIES.find(([id]) => id === factory)?.[1] ?? ''; XLSX.writeFile(scoreSheet(s, fn, rows, grp), scoreSheetName(s, fn)); }} title="보이는 사람을 항목별 점수와 반장 의견 칸이 있는 엑셀로 저장합니다" className="h-9 px-3 rounded-md border border-line text-[14px] hover:border-ink-3 disabled:opacity-40">평가표 엑셀</button>
+                <a href={`/api/attendance/export?month=${s.date.slice(0, 7)}&factory=${factory}`} title="이번 달 사람별 근무·근태를 날짜 칸으로 적은 월 근태표(.xlsx)" className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-[14px] text-ink-2 hover:text-ink hover:border-ink-3 whitespace-nowrap">월 근태표 엑셀</a>
               </div>
               {rows.length === 0 ? <p className="py-10 text-center text-[14px] text-ink-3">{s.rows.length === 0 ? '이 공장에 등록된 직원이 없습니다. 직원 화면에서 소속 공장을 정하면 여기에 나옵니다.' : '찾는 이름이 없습니다.'}</p> : (
                 <table className="w-full text-[15px]">
@@ -93,7 +94,7 @@ export function Dashboard(): React.ReactElement {
                               <div className="flex items-center gap-2 sm:gap-2.5">
                                 <span className={`w-9 text-right text-[18px] font-bold tabular-nums ${r.parts.total < R.watch ? 'text-vac' : ''}`}>{r.parts.total}</span>
                                 <span className="hidden sm:block flex-1 h-2 rounded bg-line-2 overflow-hidden min-w-12"><span className="block h-full rounded" style={{ width: `${r.parts.total}%`, background: r.parts.total < R.watch ? '#c8362b' : r.parts.total >= R.good ? '#1d7a4a' : '#8b919c' }} /></span>
-                                <Grade g={r.grade} />
+                                {r.grade !== '보통' && <Grade g={r.grade} />}
                               </div>
                             </td>
                             <td className={`py-2.5 px-2 text-right tabular-nums whitespace-nowrap ${r.absent ? 'font-semibold' : 'text-ink-3'}`}>{r.absent ? `${r.absent}회` : '–'}</td>
@@ -129,7 +130,7 @@ export function Dashboard(): React.ReactElement {
               </div>
               <div className="mt-4 pt-3 border-t border-line-2 flex flex-wrap gap-x-3 gap-y-1.5 items-center">
                 <Grade g="우수" /><span className="text-ink-3">{R.good}점 이상</span>
-                <Grade g="보통" /><span className="text-ink-3">{R.watch}~{R.good - 1}점</span>
+                <span className="text-ink-2">표시 없음</span><span className="text-ink-3">{R.watch}~{R.good - 1}점 (보통)</span>
                 <Grade g="관리 필요" /><span className="text-ink-3">{R.watch}점 미만</span>
               </div>
             </aside>

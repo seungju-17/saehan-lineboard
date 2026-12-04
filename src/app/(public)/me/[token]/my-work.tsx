@@ -61,6 +61,8 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [month, setMonth] = useState<string | null>(null);
   const [unOpen, setUnOpen] = useState(false);
+  const [recOpen, setRecOpen] = useState(false);
+  const [hrsOpen, setHrsOpen] = useState(false);
   const [other, setOther] = useState(false);
   /** 보내는 중인 일. 나이 드신 분들이 단추를 두 번 누르는 일이 잦아 같은 신청이 두 번 가지 않게 막는다. */
   const [busy, setBusy] = useState<string | null>(null);
@@ -405,8 +407,13 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
             </div>
           </section>
 
-          <section aria-labelledby="rec-h">
-            <h2 id="rec-h" className="text-[22px] font-bold mb-2">최근 두 달 근태</h2>
+          <section aria-labelledby="rec-h" className="flex flex-col gap-3">
+            <h2 id="rec-h" className="sr-only">더 보기</h2>
+            <button type="button" aria-expanded={recOpen} aria-controls="rec-body" onClick={() => setRecOpen((v) => !v)} className="w-full min-h-16 px-5 rounded-2xl border-2 border-line bg-white flex items-center justify-between gap-3 text-left active:bg-ground">
+              <span><span className="block text-[20px] font-bold">최근 두 달 근태</span><span className="block text-[16px] text-ink-2">{recentAtt.length === 0 ? '결근·지각 기록 없음' : `기록 ${recentAtt.length}건`}</span></span>
+              <span aria-hidden className="text-[18px] font-semibold text-brand whitespace-nowrap">{recOpen ? '접기 ▲' : '보기 ▼'}</span>
+            </button>
+            {recOpen && <div id="rec-body">
             {recentAtt.length === 0 ? <p className="text-[18px] text-ink-2">결근·지각 같은 기록이 없어요.</p> : (
               <ul className="rounded-2xl border border-line bg-white divide-y divide-line-2">
                 {recentAtt.map((a, i) => { const c = ATT[a.kind] ?? ATT['교육']; return (
@@ -419,12 +426,15 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
               </ul>
             )}
             <p className="mt-2 text-[17px] text-ink-2">기록이 다르면 담당자에게 말씀해 주세요.</p>
-          </section>
+            </div>}
 
-          {months.length > 0 && (
-            <section aria-labelledby="mh-h">
-              <h2 id="mh-h" className="text-[22px] font-bold">달별 근무 시간</h2>
-              <p className="text-[16px] text-ink-2 mb-2">한 번 근무를 {sh}시간으로 셌어요.</p>
+          {months.length > 0 && (<>
+            <button type="button" aria-expanded={hrsOpen} aria-controls="mh-body" onClick={() => setHrsOpen((v) => !v)} className="w-full min-h-16 px-5 rounded-2xl border-2 border-line bg-white flex items-center justify-between gap-3 text-left active:bg-ground">
+              <span><span id="mh-h" className="block text-[20px] font-bold">달별 근무 시간</span><span className="block text-[16px] text-ink-2">{months.length}달 기록</span></span>
+              <span aria-hidden className="text-[18px] font-semibold text-brand whitespace-nowrap">{hrsOpen ? '접기 ▲' : '보기 ▼'}</span>
+            </button>
+            {hrsOpen && <div id="mh-body">
+              <p className="text-[16px] text-ink-2 mb-2">한 번 근무를 {sh}시간으로 셌어요. 달을 누르면 위 달력이 그 달로 바뀝니다.</p>
               <ul className="rounded-2xl border border-line bg-white divide-y divide-line-2">
                 {months.map(([k, v]) => (
                   <li key={k}>
@@ -435,8 +445,9 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
+            </div>}
+          </>)}
+          </section>
         </div>
       )}
 
