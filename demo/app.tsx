@@ -10,12 +10,13 @@ import { NoticeView } from '../src/components/notice-view';
 import { Staffing } from '../src/components/staffing';
 import { VendorView } from '../src/components/vendor-view';
 import { noticeBlocks } from '../src/lib/notice';
-import { Respond } from '../src/app/(public)/r/[token]/respond';
+import { RequestCard } from '../src/app/(public)/r/[token]/respond';
 import { MyWork } from '../src/app/(public)/me/[token]/my-work';
 import { adminInbox, allRequests, ensureToken, factoryName, getBoard, getSettings, listAccounts, listPosts, people, requestByToken, weekHoursFor } from '../src/lib/repo';
 import { SettingsForm } from '../src/components/settings';
 import { Inbox } from '../src/components/inbox';
 import { LOGO } from '../src/lib/logo';
+import { PublicHeader } from '../src/components/lang-picker';
 import { fmtKo, SHIFT_HOURS, todaySeoul, type Shift } from '../src/lib/shift';
 import { refreshSession } from '../src/lib/use-session';
 import { setAsk } from '../src/lib/ask';
@@ -76,7 +77,7 @@ function Public({ children, back, label }: { children: React.ReactNode; back?: b
   return (
     <main className="min-h-screen bg-ground">
       <div className="mx-auto max-w-md min-h-screen bg-white px-5 py-6 pb-24 flex flex-col gap-6">
-        <div className="flex items-center gap-2.5 text-ink-3"><img src={LOGO} alt="새한프라텍" className="h-[18px] w-auto" /><span className="text-xs">{label ?? '근무자 휴대폰 화면'}</span></div>
+        {label ? <div className="flex items-center gap-2.5 text-ink-3"><img src={LOGO} alt="새한프라텍" className="h-[18px] w-auto" /><span className="text-xs">{label}</span></div> : <PublicHeader logo={LOGO} />}
         {children}
         {back !== false && <a href="/today" className="mt-auto text-sm text-ink-3 underline underline-offset-2">담당자 화면으로 돌아가기</a>}
       </div>
@@ -86,23 +87,11 @@ function Public({ children, back, label }: { children: React.ReactNode; back?: b
 
 function RespondPage({ token }: { token: string }): React.ReactElement {
   const r = requestByToken(token);
-  if (!r) return <p className="text-ink-2">요청을 찾을 수 없습니다.</p>;
-  const meTok = ensureToken(r.person_id);
+  const data = r ? { name: r.name, date: r.date, shift: r.shift, hours: SHIFT_HOURS[r.shift], factory: factoryName(r.factory_id), post: r.post_name, product: r.product ?? null, status: r.status } : null;
   return (
-    <div className="flex flex-col gap-6">
-      <p className="text-ink-2">{r.name}님, 대체 근무 부탁드려도 될까요?</p>
-      <div>
-        <div className="text-3xl font-bold leading-tight">{fmtKo(r.date)}</div>
-        <div className="text-3xl font-bold leading-tight">{r.shift} <span className="text-ink-3 text-xl font-medium">{SHIFT_HOURS[r.shift]}</span></div>
-      </div>
-      <dl className="grid grid-cols-[4rem_1fr] gap-y-2 text-lg">
-        <dt className="text-ink-3">공장</dt><dd className="font-medium">{factoryName(r.factory_id)}</dd>
-        <dt className="text-ink-3">라인</dt><dd className="font-medium">{r.post_name}</dd>
-        <dt className="text-ink-3">제품</dt><dd className="font-medium">{r.product ?? '—'}</dd>
-      </dl>
-      {r.status === '발송' ? <Respond token={token} minutes={getSettings().expiry_minutes} /> : <div className="text-lg font-semibold">{r.status === '수락' ? '수락했습니다.' : r.status === '거절' ? '거절로 처리되었습니다.' : '마감된 요청입니다.'}</div>}
-      <a href={`/me/${meTok}`} className="text-sm text-ink-2 underline underline-offset-2">{r.name}님의 근무 화면 보기</a>
-    </div>
+    <RequestCard r={data} token={token} minutes={getSettings().expiry_minutes}>
+      {r && <a href={`/me/${ensureToken(r.person_id)}`} className="text-sm text-ink-2 underline underline-offset-2">{r.name}님의 근무 화면 보기 (체험판)</a>}
+    </RequestCard>
   );
 }
 

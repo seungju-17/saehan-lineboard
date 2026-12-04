@@ -733,14 +733,14 @@ export function myWork(tok: string, db: DB = getDb()) {
   const workDays = (db.prepare(`SELECT b.date, b.shift, b.factory_id, MIN(po.name) AS post FROM assignments a JOIN boards b ON b.id=a.board_id JOIN posts po ON po.id=a.post_id
     WHERE a.person_id=? AND b.date>=? GROUP BY b.date, b.shift, b.factory_id ORDER BY b.date, b.shift`).all(p.id, addDays(today, -400)) as { date: string; shift: Shift; factory_id: number; post: string }[])
     .map((w) => ({ date: w.date, shift: w.shift, factory: facs.get(w.factory_id) ?? '', post: w.post }));
-  // 2주 근무표(이번 주 월요일부터 14일): 조 달력으로 주간·야간·휴무를 정하고, 출근 공장은 소속 공장. 표에 배치되면 화면에서 그 배치가 앞선다.
+  // 근무표(오늘부터 15일: 오늘과 앞으로 2주): 조 달력으로 주간·야간·휴무를 정하고, 출근 공장은 소속 공장. 표에 배치되면 화면에서 그 배치가 앞선다.
   const team = teamOf(p);
   const planOf = (date: string): '주간' | '야간' | '휴무' | null => {
     if (p.work_type === '교대' && ['A', 'B', 'C'].includes(p.grp)) { const gg = groupsOn(date, team); return p.grp === gg.day ? '주간' : p.grp === gg.night ? '야간' : '휴무'; }
     if (p.work_type === '주간고정') { const wd = new Date(date + 'T00:00:00Z').getUTCDay(); return wd === 0 || wd === 6 ? '휴무' : '주간'; }
     return null; // 임시 인원은 조 달력이 없다
   };
-  const schedule = Array.from({ length: 14 }, (_, i) => { const date = addDays(w.from, i); return { date, plan: planOf(date) }; });
+  const schedule = Array.from({ length: 15 }, (_, i) => { const date = addDays(today, i); return { date, plan: planOf(date) }; });
   const facName = p.home_factory_id ? facs.get(p.home_factory_id) ?? '' : '';
   const homeFactory = team === 'PE' ? facName.replace(/\s*PET$/, '') + ' PE' : facName;
   const g = groupsOn(today, team);

@@ -552,11 +552,11 @@ describe('근무자 화면: 경조사 휴무와 2주 근무표', () => {
     expect(b.assignments.some((a) => a.person_id === 1)).toBe(false);
     expect(b.attendance.map((a) => a.kind)).toEqual(['경조사']);
   });
-  it('2주 근무표는 월요일부터 14일이고, 교대조 달력(2공장)을 따른다', () => {
+  it('근무표는 오늘부터 15일(오늘과 앞으로 2주)이고, 교대조 달력(2공장)을 따른다', () => {
     const db = memDb();
     const d = myWork(ensureToken(2, db), db)!; // 김순자 C조, 2공장
-    expect(d.schedule).toHaveLength(14);
-    expect(new Date(d.schedule[0].date + 'T00:00:00Z').getUTCDay()).toBe(1);
+    expect(d.schedule).toHaveLength(15);
+    expect(d.schedule[0].date).toBe(d.today);
     for (const s of d.schedule) {
       const g = groupsOn(s.date, '2공장');
       expect(s.plan).toBe(g.day === 'C' ? '주간' : g.night === 'C' ? '야간' : '휴무');
