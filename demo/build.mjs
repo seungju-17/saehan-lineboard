@@ -36,7 +36,12 @@ function chatWidgetTag() {
 const DEMO_TODAY = process.env.DEMO_TODAY ?? '2026-11-10'; // 화요일, C조 주간·B조 야간·A조 휴무
 const DEMO_PLAN = process.env.DEMO_PLAN ?? '2026-11-30'; // 2026년 11월 예시 월 근무표를 받아 둔 표(초안)로 넣는다
 let dbFile = process.env.LINEBOARD_DB;
-if (!dbFile) { dbFile = abs('demo/dist/demo.db'); execSync(`npx tsx scripts/seed.ts ${DEMO_TODAY} ${DEMO_PLAN}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, LINEBOARD_DB: dbFile } }); }
+if (!dbFile) {
+  dbFile = abs('demo/dist/demo.db');
+  execSync(`npx tsx scripts/seed.ts ${DEMO_TODAY} ${DEMO_PLAN}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, LINEBOARD_DB: dbFile } });
+  // 현황(근태 점수)용 예시 근태·대체 요청 기록. 체험판에만 넣는다.
+  execSync(`npx tsx scripts/demo-sample.ts ${DEMO_TODAY}`, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, LINEBOARD_DB: dbFile } });
+}
 const db = fs.readFileSync(dbFile).toString('base64');
 
 const html = `<title>새한프라텍 인원 배치</title>

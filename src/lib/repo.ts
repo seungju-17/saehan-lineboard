@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { getDb, type DB } from './db';
-import { addDays, groupsOn, sameGroupBefore, weekRange, type Shift, todaySeoul, fmtKo } from './shift';
+import { addDays, factoryTeam, groupsOn, sameGroupBefore, teamOf, weekRange, type Shift, todaySeoul, fmtKo } from './shift';
 import { defaultPassword, hashPassword } from './auth';
 import { aggregateExperience, typicalHeadcount, assignmentMessage, rankCandidates, requestMessage, type Person, type SkillLevel, type SkillMap } from './engine';
 
 export type Factory = { id: number; code: string; name: string };
 export type Post = { id: number; factory_id: number; code: string; name: string; kind: string; sort: number; zone: string; unmanned: number; fixed: number };
-export type PersonRow = Person & { affiliation: string | null; role: string | null; gender: string | null; phone: string | null; home_factory_id: number | null; unit: string };
+export type PersonRow = Person & { affiliation: string | null; role: string | null; gender: string | null; phone: string | null; home_factory_id: number | null; unit: string; dept?: string | null; job_code?: string | null; hired_on?: string | null };
 export type Assignment = { id: number; post_id: number; person_id: number; source: string; reason: string | null; name: string; affiliation: string | null; grp: string; work_type: string; gender: string | null; home_factory_id: number | null; unit: string };
 export type AttendanceRow = { person_id: number; kind: string; note: string | null; name: string };
 import { DEFAULT_SETTINGS, SETTING_RANGE, VACATING_KINDS, OPTIONAL_KINDS, LEAVE_KINDS, isVacantPost, type AttendanceKind, type LeaveKind, type Settings, type Role } from './rules';
@@ -29,7 +29,7 @@ export function posts(factoryId: number, db: DB = getDb()): Post[] {
   return db.prepare('SELECT id, factory_id, code, name, kind, sort, zone, unmanned, fixed FROM posts WHERE factory_id=? AND active=1 ORDER BY sort').all(factoryId) as Post[];
 }
 export function people(db: DB = getDb(), activeOnly = true): PersonRow[] {
-  return db.prepare(`SELECT id, name, affiliation, grp, work_type, role, gender, phone, home_factory_id, active, unit FROM people ${activeOnly ? 'WHERE active=1' : ''} ORDER BY name`).all() as PersonRow[];
+  return (db.prepare(`SELECT id, name, affiliation, grp, work_type, role, gender, phone, home_factory_id, active, unit, dept, job_code, hired_on FROM people ${activeOnly ? 'WHERE active=1' : ''} ORDER BY name`).all() as PersonRow[]).map((r) => ({ ...r, team: teamOf(r) }));
 }
 export function findOrCreatePerson(name: string, factoryId: number | null, db: DB = getDb()): { id: number; created: boolean } {
   const clean = name.replace(/\s+/g, '');
@@ -75,7 +75,7 @@ export function copyPrevious(boardId: number, db: DB = getDb()): { from: string 
   const pool = wk ? all.filter((r) => isWeekend(r.date)) : all.filter((r) => !isWeekend(r.date));
   const recent = (pool.length ? pool : all).slice(0, 14);
   const latest = recent[0];
-  const srcDate = sameGroupBefore(date, shift, recent.map((r) => r.date));
+  const srcDate = sameGroupBefore(date, shift, recent.map((r) => r.date), factoryTeam(factoryId));
   const src = recent.find((r) => r.date === srcDate) ?? latest;
   if (!src || !latest) return { from: null, people: 0 };
   db.prepare('DELETE FROM board_posts WHERE board_id=?').run(id);
@@ -668,7 +668,7 @@ export function unconfirmBoard(boardId: number, db: DB = getDb()): void {
 }
 
 export function myWork(tok: string, db: DB = getDb()) {
-  const p = db.prepare('SELECT id, name, affiliation, grp, work_type FROM people WHERE token=?').get(tok) as { id: number; name: string; affiliation: string | null; grp: string; work_type: string } | undefined;
+  const p = db.prepare('SELECT id, name, affiliation, grp, work_type, home_factory_id, unit FROM people WHERE token=?').get(tok) as { id: number; name: string; affiliation: string | null; grp: string; work_type: string; home_factory_id: number | null; unit: string | null } | undefined;
   if (!p) return null;
   const today = todaySeoul();
   const rows = db.prepare(`SELECT b.date, b.shift, b.status, b.factory_id, po.name AS post, bp.product FROM assignments a JOIN boards b ON b.id=a.board_id JOIN posts po ON po.id=a.post_id
@@ -690,7 +690,7 @@ export function myWork(tok: string, db: DB = getDb()) {
   const workDays = (db.prepare(`SELECT b.date, b.shift, b.factory_id, MIN(po.name) AS post FROM assignments a JOIN boards b ON b.id=a.board_id JOIN posts po ON po.id=a.post_id
     WHERE a.person_id=? AND b.date>=? GROUP BY b.date, b.shift, b.factory_id ORDER BY b.date, b.shift`).all(p.id, addDays(today, -400)) as { date: string; shift: Shift; factory_id: number; post: string }[])
     .map((w) => ({ date: w.date, shift: w.shift, factory: facs.get(w.factory_id) ?? '', post: w.post }));
-  const g = groupsOn(today);
+  const g = groupsOn(today, teamOf(p));
   const dayType = p.work_type === '교대' && ['A', 'B', 'C'].includes(p.grp) ? (p.grp === g.day ? '주간' : p.grp === g.night ? '야간' : '휴무') : p.work_type;
   return {
     person: { ...p, phone: (db.prepare('SELECT phone FROM people WHERE id=?').get(p.id) as { phone: string | null }).phone },

@@ -22,7 +22,7 @@ const W = ['일', '월', '화', '수', '목', '금', '토'];
 /** 근태 종류별 색: 결근 빨강, 지각·조퇴·반차 주황, 연차 파랑, 병가 초록, 교육 회색 */
 const ATT: Record<string, { ink: string; bg: string }> = {
   결근: { ink: '#c8362b', bg: '#fdecec' }, 지각: { ink: '#d97f1f', bg: '#fdf0e0' }, 조퇴: { ink: '#d97f1f', bg: '#fdf0e0' }, 반차: { ink: '#d97f1f', bg: '#fdf0e0' },
-  연차: { ink: '#2b63d9', bg: '#e3ebfa' }, 병가: { ink: '#2a9d6f', bg: '#e1f4ec' }, 교육: { ink: '#4f5b73', bg: '#e8ecf3' },
+  연차: { ink: '#2b63d9', bg: '#e3ebfa' }, 병가: { ink: '#2a9d6f', bg: '#e1f4ec' }, 교육: { ink: '#4f5b73', bg: '#e8ecf3' }, 경조사: { ink: '#4f5b73', bg: '#e8ecf3' },
 };
 const Chip = ({ kind }: { kind: string }): React.ReactElement => { const c = ATT[kind] ?? ATT['교육']; return <span className="inline-flex items-center h-6 px-2 rounded text-[12px] font-semibold" style={{ color: c.ink, background: c.bg }}>{kind}</span>; };
 

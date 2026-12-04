@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { addDays, groupsOn, todaySeoul, type Shift } from '@/lib/shift';
+import { addDays, factoryTeam, groupsOn, todaySeoul, type Shift } from '@/lib/shift';
 
 export type MonthMark = { date: string; status: '초안' | '입안' | '확정'; vacant: number; workers: number };
 const W = ['일', '월', '화', '수', '목', '금', '토'];
@@ -58,7 +58,7 @@ export function MonthPicker({ date, shift, factory, onPick, onClose }: { date: s
       <div className="grid grid-cols-7 text-center text-[12px] text-ink-3 mb-1">{W.map((w, i) => <div key={w} className={`h-6 leading-6 ${i === 0 ? 'text-vac' : i === 6 ? 'text-brand' : ''}`}>{w}</div>)}</div>
       <div className="grid grid-cols-7 gap-1">
         {cells.map((d) => {
-          const inMonth = d.startsWith(month); const mk = marks[d]; const sel = d === date; const g = groupsOn(d);
+          const inMonth = d.startsWith(month); const mk = marks[d]; const sel = d === date; const g = groupsOn(d, factoryTeam(factory));
           const cls = sel ? 'bg-brand text-white font-bold' : mk?.status === '확정' ? 'bg-brand-soft text-brand font-semibold' : mk ? 'bg-ground text-ink font-medium' : 'text-ink-2 hover:bg-ground';
           return (
             <button key={d} onClick={() => { onPick(d); onClose(); }} disabled={!inMonth} title={mk ? `${mk.status} · 근무 ${mk.workers}명${mk.vacant ? ` · 비어 있음 ${mk.vacant}` : ''}` : `${shift === '주간' ? g.day : g.night}조 근무`}

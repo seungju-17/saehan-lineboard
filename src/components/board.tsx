@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Board as BoardT, RequestRow, SendResult } from '@/lib/repo';
 import { ATTENDANCE_KINDS, OPTIONAL_KINDS, VACATING_KINDS, isVacantPost, needFor, CAN, type AttendanceKind } from '@/lib/rules';
-import { addDays, currentShiftSeoul, fmtKo, fmtShort, groupsOn, todaySeoul, type Shift } from '@/lib/shift';
+import { addDays, currentShiftSeoul, factoryTeam, fmtKo, fmtShort, groupsOn, todaySeoul, type Shift } from '@/lib/shift';
 import { ask } from '@/lib/ask';
 import { groupColor, zoneColor } from '@/lib/colors';
 import { useSession } from '@/lib/use-session';
@@ -180,6 +180,7 @@ export function Board(): React.ReactElement {
           <button onClick={toggleIdle} aria-pressed={hideIdle} className={`h-9 px-3 inline-flex items-center rounded-md border text-sm ${hideIdle ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-2 hover:text-ink hover:border-ink-3'}`}>{hideIdle ? '모든 라인 보기' : '쉬는 라인 접기'}</button>
           <a href={`/print?${q}`} target="_blank" className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">인쇄</a>
           <a href={`/api/board/export?${q}`} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">엑셀</a>
+          <a href={`/notice?date=${date}&shift=${shift}`} target="_blank" title={shift === '야간' ? '오늘 야간 → 다음날 주간(다음날이 주말이면 그날 야간까지) 부서별 근무자 배치 안내문' : '이 주간 근무의 부서별 근무자 배치 안내문'} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">배치 안내문</a>
           <a href={`/api/attendance/export?month=${date.slice(0, 7)}&factory=${factory}`} className="h-9 px-3 inline-flex items-center rounded-md border border-line bg-white text-sm text-ink-2 hover:text-ink hover:border-ink-3">월 근태표</a>
           {!locked && <button onClick={requestAll} disabled={busy || vacantCount === 0} title="필요 인원보다 적은 라인마다 후보에게 대체 요청을 보냅니다" className="h-11 px-4 rounded-md border border-brand/30 bg-white text-[15px] font-semibold text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-40">빈 자리 요청 보내기{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
           <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '그날 출근하는 사람(근무조·주간고정·임시) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>
@@ -344,7 +345,7 @@ export function Board(): React.ReactElement {
           <div className="px-5 py-3 border-t border-line-2 text-[13px] text-ink-3">{board.copied_from} 표를 복사했습니다. 바뀐 곳만 고치고 확정하세요.</div>
         )}
       </div>
-      <Rail board={board} date={date} shift={shift} onCancel={(r) => act({ action: 'cancel_requests', postId: r.post_id, requestId: r.id }).then((d) => d && setFlash(`${r.name} 요청 취소`))} />
+      <Rail board={board} date={date} shift={shift} factory={factory} onCancel={(r) => act({ action: 'cancel_requests', postId: r.post_id, requestId: r.id }).then((d) => d && setFlash(`${r.name} 요청 취소`))} />
       </div>
       <div role="status" aria-live="polite" className={`fixed top-20 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] bg-brand text-white text-sm px-4 py-2.5 rounded-lg shadow-lg ${flash ? '' : 'hidden'}`}>{flash}</div>
     </div>
@@ -352,8 +353,10 @@ export function Board(): React.ReactElement {
 }
 
 /** 오른쪽 요약: 오늘 대체 요청 현황·근태·근무조. */
-function Rail({ board, date, shift, onCancel }: { board: BoardT | null; date: string; shift: Shift; onCancel?: (r: RequestRow) => void }): React.ReactElement {
-  const g = groupsOn(date), gt = groupsOn(addDays(date, 1));
+function Rail({ board, date, shift, factory, onCancel }: { board: BoardT | null; date: string; shift: Shift; factory: number; onCancel?: (r: RequestRow) => void }): React.ReactElement {
+  // 팀마다 교대 달력이 하루씩 다르다: 1공장 표는 PET 달력, 2공장은 2공장 달력. 1공장 PE는 따로 한 줄 보인다.
+  const team = factoryTeam(factory);
+  const g = groupsOn(date, team), gt = groupsOn(addDays(date, 1), team), pe = factory === 1 ? groupsOn(date, 'PE') : null;
   const reqs = board?.requests ?? [];
   const byPost = new Map<string, RequestRow[]>();
   for (const r of reqs) { if (!byPost.has(r.post_code)) byPost.set(r.post_code, []); byPost.get(r.post_code)!.push(r); }
@@ -388,6 +391,7 @@ function Rail({ board, date, shift, onCancel }: { board: BoardT | null; date: st
         <dl className="px-4 pb-3 grid grid-cols-[4.5rem_1fr] gap-y-1 text-[14px]">
           <dt className="text-ink-2">{fmtShort(date)}</dt><dd>주간 <b>{g.day}조</b> · 야간 <b>{g.night}조</b> · <span className="text-ink-2">휴무 {g.off}조</span></dd>
           <dt className="text-ink-2">{fmtShort(addDays(date, 1))}</dt><dd>주간 <b>{gt.day}조</b> · 야간 <b>{gt.night}조</b> · <span className="text-ink-2">휴무 {gt.off}조</span></dd>
+          {pe && <><dt className="text-ink-2">PE 오늘</dt><dd>주간 <b>{pe.day}조</b> · 야간 <b>{pe.night}조</b> · <span className="text-ink-2">휴무 {pe.off}조</span></dd></>}
         </dl>
         <p className="px-4 pb-2 text-[13px] text-ink-3">{shift === '주간' ? `오늘 주간은 ${g.day}조 근무, ${g.off}조가 대체 1순위` : `오늘 야간은 ${g.night}조 근무, ${g.off}조가 대체 1순위`}</p>
         <div className="px-4 pb-3.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-ink-2">

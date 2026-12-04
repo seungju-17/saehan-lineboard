@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_msg_person ON messages(person_id, sent_at);
 CREATE TABLE IF NOT EXISTS attendance (
   id INTEGER PRIMARY KEY, date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')), person_id INTEGER NOT NULL REFERENCES people(id),
-  kind TEXT NOT NULL CHECK (kind IN ('결근','연차','반차','지각','조퇴','병가','교육')), note TEXT, at TEXT DEFAULT (datetime('now','localtime')),
+  kind TEXT NOT NULL CHECK (kind IN ('결근','연차','반차','지각','조퇴','병가','교육','경조사')), note TEXT, at TEXT DEFAULT (datetime('now','localtime')),
   UNIQUE (date, shift, person_id));
 CREATE INDEX IF NOT EXISTS idx_att_person ON attendance(person_id, date);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -72,11 +72,17 @@ export function openDb(file: string): DB {
   if (!cols.includes('need')) d.exec('ALTER TABLE board_posts ADD COLUMN need INTEGER');
   const bcols = (d.prepare('PRAGMA table_info(boards)').all() as { name: string }[]).map((c) => c.name);
   if (!bcols.includes('return_note')) d.exec('ALTER TABLE boards ADD COLUMN return_note TEXT');
+  // 직원 명단(직원 신상 관리)에서 가져오는 칸: 근무부서·직무코드·입사일
+  const pcols = (d.prepare('PRAGMA table_info(people)').all() as { name: string }[]).map((c) => c.name);
+  for (const col of ['dept', 'job_code', 'hired_on']) if (!pcols.includes(col)) d.exec(`ALTER TABLE people ADD COLUMN ${col} TEXT`);
   const acols = (d.prepare('PRAGMA table_info(assignments)').all() as { name: string }[]).map((c) => c.name);
   if (!acols.includes('reason')) d.exec('ALTER TABLE assignments ADD COLUMN reason TEXT'); // 자동 배치 이유
   // messages.kind 제약에 '근태'가 없는 옛 파일은 표를 다시 만든다
   const msgSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='messages'").get() as { sql: string } | undefined)?.sql ?? '';
   if (msgSql && !msgSql.includes("'근태'")) d.exec("ALTER TABLE messages RENAME TO messages_old; CREATE TABLE messages (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id), kind TEXT NOT NULL CHECK (kind IN ('배치','변경','요청','근태')), body TEXT NOT NULL, link TEXT, channel TEXT NOT NULL DEFAULT '데모', sent_at TEXT DEFAULT (datetime('now','localtime')), read_at TEXT); INSERT INTO messages SELECT * FROM messages_old; DROP TABLE messages_old; CREATE INDEX IF NOT EXISTS idx_msg_person ON messages(person_id, sent_at);");
+  // attendance.kind 제약에 '경조사'가 없는 옛 파일은 표를 다시 만든다
+  const attSql = (d.prepare("SELECT sql FROM sqlite_master WHERE name='attendance'").get() as { sql: string } | undefined)?.sql ?? '';
+  if (attSql && !attSql.includes("'경조사'")) d.exec("ALTER TABLE attendance RENAME TO attendance_old; CREATE TABLE attendance (id INTEGER PRIMARY KEY, date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')), person_id INTEGER NOT NULL REFERENCES people(id), kind TEXT NOT NULL CHECK (kind IN ('결근','연차','반차','지각','조퇴','병가','교육','경조사')), note TEXT, at TEXT DEFAULT (datetime('now','localtime')), UNIQUE (date, shift, person_id)); INSERT INTO attendance SELECT * FROM attendance_old; DROP TABLE attendance_old; CREATE INDEX IF NOT EXISTS idx_att_person ON attendance(person_id, date);");
   return d;
 }
 export function getDb(): DB {

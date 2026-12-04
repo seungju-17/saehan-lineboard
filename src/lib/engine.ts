@@ -1,6 +1,7 @@
-import { groupsOn, type Shift } from './shift';
+import { groupsOn, type Shift, type Team } from './shift';
 
-export type Person = { id: number; name: string; grp: string; work_type: '교대' | '주간고정' | '임시'; active: number; role?: string | null };
+/** team: 교대 달력이 팀마다 하루씩 다르다(shift.ts TEAM_LAG). 없으면 PET 달력. */
+export type Person = { id: number; name: string; grp: string; work_type: '교대' | '주간고정' | '임시'; active: number; role?: string | null; team?: Team; hired_on?: string | null };
 export type Experience = { personId: number; postId: number; product: string | null; count: number };
 export type Candidate = { personId: number; name: string; score: number; reasons: string[] };
 /** 사람별·라인별 숙련도. 불가면 후보에서 빠지고, 숙련이면 앞에 선다. 정하지 않은 라인은 과거 기록으로만 본다. */
@@ -11,7 +12,7 @@ export function availability(p: Person, date: string, shift: Shift): { ok: boole
   if (!p.active) return { ok: false, why: '퇴사' };
   if (p.work_type === '주간고정') return shift === '주간' ? { ok: true, why: '주간 고정' } : { ok: false, why: '주간 고정 (야간 불가)' };
   if (p.work_type === '임시' || !['A', 'B', 'C'].includes(p.grp)) return { ok: true, why: '임시·지원' };
-  const g = groupsOn(date);
+  const g = groupsOn(date, p.team);
   if (p.grp === g.off) return { ok: true, why: `${p.grp}조 휴무` };
   if ((shift === '주간' && p.grp === g.day) || (shift === '야간' && p.grp === g.night)) return { ok: false, why: `${p.grp}조 근무 중` };
   return { ok: false, why: `${p.grp}조 다른 교대 (연속 근무 불가)` };

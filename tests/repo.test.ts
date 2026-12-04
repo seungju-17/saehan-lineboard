@@ -19,7 +19,7 @@ function memDb() {
   const db = openDb(':memory:');
   db.prepare("INSERT INTO factories (id, code, name, sort) VALUES (2,'F2','2공장',2)").run();
   db.prepare("INSERT INTO posts (id, factory_id, code, name, kind, sort, zone, unmanned, fixed) VALUES (29,2,'P-1','P-1호 (프리폼)','machine',1,'프리폼',1,0),(36,2,'S-3','S-3호','machine',8,'성형',0,0),(44,2,'생산관리','생산관리','leader',20,'관리',0,1)").run();
-  db.prepare("INSERT INTO people (id, name, grp, work_type, unit, gender, home_factory_id) VALUES (1,'박현주','A','교대','협력사 A조','F',2),(2,'김순자','B','교대','협력사 B조','F',2),(3,'최상진','A','교대','교대반','M',2)").run();
+  db.prepare("INSERT INTO people (id, name, grp, work_type, unit, gender, home_factory_id) VALUES (1,'박현주','A','교대','협력사 A조','F',2),(2,'김순자','C','교대','협력사 C조','F',2),(3,'최상진','A','교대','교대반','M',2)").run();
   // 2026-10-20(화) 주간 표: S-3 신광야950 박현주, P-1 제품만
   db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (1,'2026-10-20','주간',2,'확정')").run();
   db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (1,36,'신광야950'),(1,29,'진로4.0')").run();
@@ -90,7 +90,7 @@ describe('빈 자리 판정', () => {
   });
   it('제품은 최근 표에서, 사람은 같은 조 표에서 오더라도 사람이 없는 라인은 제품을 비워 빈 자리가 생기지 않는다', () => {
     const db = memDb();
-    // 10-20(화) 주간 A조: S-3 박현주. 10-13(화)도 A조 주간이지만 그날은 S-3를 안 돌렸고 10-16(금, B조 주간)에 S-3를 돌렸다고 하자.
+    // 2공장 달력: 10-20·10-22 주간은 A조. 최근 표(10-21)는 S-3에 생수900을 돌렸지만, 같은 조 표(10-20)에는 S-3 사람이 없다고 하자.
     db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (5,'2026-10-19','주간',2,'확정')").run(); // 월, 최근 표
     db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (5,36,'생수900')").run();
     db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (5,36,2,'이력')").run();
@@ -175,11 +175,11 @@ describe('빈 자리 판정', () => {
 
 describe('자료 공백', () => {
   it('마지막 기록에서 반년 넘게 지난 날에도 「+」 후보와 복사가 나온다', () => {
-    const db = memDb(); // 마지막 기록 2026-10-20. 그보다 앞선 10-08 표에 김순자(B조)의 S-3 경험을 둔다 (복사 원본은 10-20이라 김순자는 복사되지 않는다)
+    const db = memDb(); // 마지막 기록 2026-10-20. 그보다 앞선 10-08 표에 김순자(C조)의 S-3 경험을 둔다 (복사 원본은 10-20이라 김순자는 복사되지 않는다)
     db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-08','주간',2,'확정')").run();
     db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (3,36,'신광야950')").run();
     db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력')").run();
-    let d = '2027-09-01'; while (groupsOn(d).off !== 'B') d = addDays(d, 1); // B조가 쉬는 날
+    let d = '2027-09-01'; while (groupsOn(d, '2공장').off !== 'C') d = addDays(d, 1); // C조가 쉬는 날 (2공장 달력)
     const b = getBoard(d, '주간', 2, db);
     expect(b.copied_from).toBe('2026-10-20');
     expect(Object.values(b.suggestions).some((list) => list.some((x) => x.name === '김순자'))).toBe(true);
@@ -309,8 +309,8 @@ describe('후보 제외', () => {
 describe('요청 취소', () => {
   it('한 명만 취소하면 나머지는 살아 있고, 전체 취소하면 자리는 비어 있음으로 남는다', () => {
     const db = memDb();
-    // 10-21은 B조가 휴무. B조 두 명에게 2공장 S-3 경험을 심어 후보가 되게 한다.
-    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, home_factory_id) VALUES (5,'정미영','B','교대','협력사 B조',2)").run();
+    // 10-21은 2공장 C조가 휴무. C조 두 명에게 2공장 S-3 경험을 심어 후보가 되게 한다.
+    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, home_factory_id) VALUES (5,'정미영','C','교대','협력사 C조',2)").run();
     db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-14','주간',2,'확정')").run();
     db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (3,36,'신광야950')").run();
     db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력'),(3,36,5,'이력')").run();
@@ -334,8 +334,8 @@ describe('요청 취소', () => {
   });
   it('한 명이 수락하면 나머지에게 날짜가 적힌 마감 알림이 간다', () => {
     const db = memDb();
-    // 10-21 주간은 B조 휴무. B조 둘에게 S-3 경험을 심는다.
-    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, home_factory_id) VALUES (5,'정미영','B','교대','협력사 B조',2)").run();
+    // 10-21 주간은 2공장 C조 휴무. C조 둘에게 S-3 경험을 심는다.
+    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, home_factory_id) VALUES (5,'정미영','C','교대','협력사 C조',2)").run();
     db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-14','주간',2,'확정')").run();
     db.prepare("INSERT INTO board_posts (board_id, post_id, product) VALUES (3,36,'신광야950')").run();
     db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력'),(3,36,5,'이력')").run();
@@ -390,7 +390,7 @@ describe('계정과 근무자 로그인', () => {
 describe('휴가 신청과 반려', () => {
   it('근무자가 연차를 신청하면 알림함에 쌓이고, 승인하면 그날 표에서 자리를 비우고 요청이 나간다', () => {
     const db = memDb();
-    // 10-21 주간 A조 박현주 S-3. B조 김순자에게 경험을 심어 후보가 되게 한다.
+    // 10-21 주간 A조 박현주 S-3. C조 김순자에게 경험을 심어 후보가 되게 한다.
     db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-14','주간',2,'확정')").run();
     db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력')").run();
     const r = requestLeave(1, '2026-10-21', '주간', '연차', '병원', db);
@@ -447,7 +447,7 @@ describe('빈 자리 요청 보내기', () => {
   it('후보 목록에서 한 사람을 고르면 그 사람에게만 요청이 간다', () => {
     const db = memDb();
     const b = getBoard('2026-10-21', '주간', 2, db);
-    const r = sendRequests(b.id, 36, null, db, 2); // 김순자(B조 휴무)
+    const r = sendRequests(b.id, 36, null, db, 2); // 김순자(C조 휴무)
     expect(r.sent).toBe(1); expect(r.candidates[0].name).toBe('김순자');
     expect(sendRequests(b.id, 36, null, db, 2).sent).toBe(0); // 이미 물어봤으면 다시 안 보냄
   });
@@ -484,7 +484,7 @@ describe('라인 숙련도 (사람 × 라인)', () => {
     setSkill(2, 36, '숙련', db);
     expect(personSkills(2, db).find((r) => r.post_id === 36)?.level).toBe('숙련');
     setSkill(2, 36, '불가', db);
-    const b = getBoard('2026-10-21', '주간', 2, db); // S-3 박현주(A 주간). B조 김순자(id 2)가 휴무 후보지만 불가
+    const b = getBoard('2026-10-21', '주간', 2, db); // S-3 박현주(A 주간). C조 김순자(id 2)가 휴무 후보지만 불가
     const r = sendRequests(b.id, 36, 1, db);
     expect(r.candidates.map((c) => c.name)).not.toContain('김순자');
     setSkill(2, 36, null, db);

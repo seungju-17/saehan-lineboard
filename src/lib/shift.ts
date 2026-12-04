@@ -13,20 +13,37 @@ export const REFERENCE_DATE = '2025-11-01';
 
 function utc(d: string): number { return Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)); }
 
-export function dayTypeOf(group: Group, date: string): DayType {
-  const diff = Math.round((utc(date) - utc(REFERENCE_DATE)) / 86_400_000);
+/**
+ * 팀마다 교대 달력이 하루씩 다르다. 위 PATTERNS·기준일은 생산1팀PET 달력이고, 생산1팀PE와 생산2팀은 하루 늦다
+ * (그 팀의 오늘 = PET 달력의 어제). 확인: 2027년 근무계획표(직원신상_교대근무표 양식) 365일 전부 일치,
+ * 2025년 배치 기록으로는 PE 73%→92%, 2공장 73%→95%로 맞는다.
+ */
+export type Team = 'PET' | 'PE' | '2공장';
+export const TEAM_LAG: Record<Team, number> = { PET: 0, PE: 1, '2공장': 1 };
+/** 사람의 팀: 2공장 소속이면 2공장, 1공장 중 PE 소속(unit에 PE)이면 PE, 나머지는 PET */
+export function teamOf(p: { home_factory_id?: number | null; unit?: string | null }): Team {
+  if (Number(p.home_factory_id) === 2) return '2공장';
+  if (p.unit && /PE/.test(p.unit) && !/PET/.test(p.unit)) return 'PE';
+  return 'PET';
+}
+/** 공장 표 전체를 한 달력으로 볼 때(표 머리 표시, 지난 표 찾기): 1공장은 PET, 2공장은 2공장 */
+export function factoryTeam(factoryId: number): Team { return Number(factoryId) === 2 ? '2공장' : 'PET'; }
+
+export function dayTypeOf(group: Group, date: string, team: Team = 'PET'): DayType {
+  const d = TEAM_LAG[team] ? addDays(date, -TEAM_LAG[team]) : date;
+  const diff = Math.round((utc(d) - utc(REFERENCE_DATE)) / 86_400_000);
   return PATTERNS[group][((diff % 12) + 12) % 12];
 }
-export function groupsOn(date: string): { day: Group; night: Group; off: Group } {
+export function groupsOn(date: string, team: Team = 'PET'): { day: Group; night: Group; off: Group } {
   const m: Partial<Record<DayType, Group>> = {};
-  for (const g of ['A', 'B', 'C'] as Group[]) m[dayTypeOf(g, date)] = g;
+  for (const g of ['A', 'B', 'C'] as Group[]) m[dayTypeOf(g, date, team)] = g;
   return { day: m['주']!, night: m['야']!, off: m['휴']! };
 }
 /** 같은 조가 같은 근무를 한 가장 최근 날짜. dates는 최신순. 없으면 첫 번째(=가장 최근). */
-export function sameGroupBefore(date: string, shift: Shift, dates: string[]): string | undefined {
+export function sameGroupBefore(date: string, shift: Shift, dates: string[], team: Team = 'PET'): string | undefined {
   const key = shift === '주간' ? 'day' : 'night';
-  const g = groupsOn(date)[key];
-  return dates.find((d) => groupsOn(d)[key] === g) ?? dates[0];
+  const g = groupsOn(date, team)[key];
+  return dates.find((d) => groupsOn(d, team)[key] === g) ?? dates[0];
 }
 /** 그 날짜가 속한 주의 월요일과 일요일 */
 export function weekRange(date: string): { from: string; to: string } { const dow = (new Date(utc(date)).getUTCDay() + 6) % 7; return { from: addDays(date, -dow), to: addDays(date, 6 - dow) }; }

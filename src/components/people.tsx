@@ -3,6 +3,7 @@ import { Fragment, useEffect, useState } from 'react';
 import type { PersonRow, SkillRow } from '@/lib/repo';
 import type { SkillLevel } from '@/lib/engine';
 import { zoneColor } from '@/lib/colors';
+import { RosterUpload } from '@/components/roster-upload';
 
 const FAC: Record<number, string> = { 1: '1공장', 2: '2공장' };
 const UNITS = ['주전반', '교대반', '협력사 A조', '협력사 B조', '협력사 C조', 'PE 협력사', '지원', '임시'];
@@ -17,6 +18,8 @@ export function People({ initial, maxHours = 52, shiftHours = 12 }: { initial: R
   const [grpF, setGrpF] = useState<string>('전체'); // 조별로 보기: A조끼리, B조끼리
   const [facF, setFacF] = useState<number>(0); // 공장별로 보기: 0은 전체
   const [skillOf, setSkillOf] = useState<number | null>(null); // 라인 숙련도 패널을 연 사람
+  const [importing, setImporting] = useState(false);
+  async function reload(): Promise<void> { const r = await fetch('/api/people'); if (r.ok) setRows(await r.json() as Row[]); }
   const inGroup = (p: Row): boolean => grpF === '전체' ? true : grpF === '주간고정' ? p.work_type === '주간고정' : grpF === '임시' ? p.work_type === '임시' : p.work_type === '교대' && p.grp === grpF;
   const inFactory = (p: Row): boolean => facF === 0 || p.home_factory_id === facF;
   const list = rows.filter((p) => p.active && (!q || p.name.includes(q)) && inFactory(p) && inGroup(p) && (withTemp || grpF === '임시' || p.work_type !== '임시'));
@@ -44,11 +47,13 @@ export function People({ initial, maxHours = 52, shiftHours = 12 }: { initial: R
           </div>
           <label className="text-sm text-ink-2 flex items-center gap-1.5"><input type="checkbox" checked={withTemp} onChange={(e) => setWithTemp(e.target.checked)} className="accent-brand" />임시 인원 포함</label>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 검색…" aria-label="이름 검색" autoComplete="off" spellCheck={false} className="h-9 px-3 border border-line bg-white rounded-md w-44 text-sm focus:border-brand" />
+          <button type="button" onClick={() => setImporting((v) => !v)} aria-expanded={importing} className={`h-9 px-3 rounded-md border text-sm font-semibold ${importing ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink hover:border-ink-3'}`}>엑셀로 명단 가져오기</button>
         </div>
       </div>
+      {importing && <RosterUpload onApplied={reload} />}
       <div className="bg-white border border-line rounded-xl overflow-hidden">
         <table className="w-full">
-          <thead><tr className="text-left text-xs text-ink-3 border-b border-line"><th className="pl-5 py-2.5 font-medium">이름</th><th className="py-2.5 font-medium">집단</th><th className="py-2.5 font-medium">소속</th><th className="py-2.5 font-medium">조</th><th className="py-2.5 font-medium">근무</th><th className="py-2.5 font-medium">성별</th><th className="py-2.5 font-medium">공장</th><th className="py-2.5 font-medium">전화</th><th className="py-2.5 font-medium pr-5 text-right">이번 주</th><th className="py-2.5 pr-5 font-medium text-right">숙련도</th></tr></thead>
+          <thead><tr className="text-left text-xs text-ink-3 border-b border-line"><th className="pl-5 py-2.5 font-medium">이름</th><th className="py-2.5 font-medium">집단</th><th className="py-2.5 font-medium">소속</th><th className="py-2.5 font-medium">조</th><th className="py-2.5 font-medium">근무</th><th className="py-2.5 font-medium">직무 · 입사</th><th className="py-2.5 font-medium">성별</th><th className="py-2.5 font-medium">공장</th><th className="py-2.5 font-medium">전화</th><th className="py-2.5 font-medium pr-5 text-right">이번 주</th><th className="py-2.5 pr-5 font-medium text-right">숙련도</th></tr></thead>
           <tbody>
             {list.map((p) => (
               <Fragment key={p.id}>
@@ -58,16 +63,17 @@ export function People({ initial, maxHours = 52, shiftHours = 12 }: { initial: R
                 <td className="py-2"><select aria-label={`${p.name} 소속`} value={p.affiliation ?? ''} onChange={(e) => patch(p.id, { affiliation: e.target.value })} className={sel}>{['새한', '세영', '다연', '피너'].map((a) => <option key={a}>{a}</option>)}</select></td>
                 <td className="py-2"><select aria-label={`${p.name} 조`} value={p.grp} onChange={(e) => patch(p.id, { grp: e.target.value })} className={sel}>{['A', 'B', 'C', '주전', '미정'].map((a) => <option key={a}>{a}</option>)}</select></td>
                 <td className="py-2"><select aria-label={`${p.name} 근무 형태`} value={p.work_type} onChange={(e) => patch(p.id, { work_type: e.target.value as PersonRow['work_type'] })} className={sel}>{['교대', '주간고정', '임시'].map((a) => <option key={a}>{a}</option>)}</select></td>
+                <td className="py-2 text-sm whitespace-nowrap" title={p.job_code ?? undefined}><span className="text-ink">{p.role && p.role !== '미정' ? p.role : '—'}</span>{p.hired_on && <span className="ml-1.5 text-ink-3 tabular-nums">{p.hired_on.slice(0, 7).replace('-', '.')}</span>}</td>
                 <td className="py-2"><select aria-label={`${p.name} 성별`} value={p.gender ?? ''} onChange={(e) => patch(p.id, { gender: e.target.value || null })} className={sel}><option value="">—</option><option value="M">남</option><option value="F">여</option></select></td>
                 <td className="py-2"><select aria-label={`${p.name} 공장`} value={p.home_factory_id ?? ''} onChange={(e) => patch(p.id, { home_factory_id: Number(e.target.value) })} className={sel}><option value="">—</option>{Object.entries(FAC).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></td>
                 <td className="py-2"><input type="tel" inputMode="tel" autoComplete="off" aria-label={`${p.name} 전화`} defaultValue={p.phone ?? ''} placeholder="010-0000-0000" onBlur={(e) => { if (e.target.value !== (p.phone ?? '')) patch(p.id, { phone: e.target.value }); }} className="h-8 px-2 w-36 border border-transparent hover:border-line focus:border-brand rounded-md text-sm" /></td>
                 <td className="py-2 pr-5 text-right tabular-nums text-sm">{(() => { const h = p.week_hours ?? 0; const over = h + shiftHours > maxHours; return <span className={`inline-flex items-center h-6 px-2 rounded ${over ? 'bg-wait-bg text-wait font-semibold' : h ? 'text-ink-2' : 'text-ink-3'}`} title={over ? `한 교대 더하면 ${maxHours}시간을 넘어 대체 후보에서 빠집니다` : undefined}>{h}시간{over ? ' · 한도' : ''}</span>; })()}</td>
                 <td className="py-2 pr-5 text-right"><button type="button" onClick={() => setSkillOf(skillOf === p.id ? null : p.id)} aria-expanded={skillOf === p.id} className={`h-8 px-2.5 rounded-md border text-sm ${skillOf === p.id ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-2 hover:text-ink hover:border-ink-3'}`}>라인 숙련도</button></td>
               </tr>
-              {skillOf === p.id && <tr className="border-b border-line-2"><td colSpan={10} className="px-5 py-3 bg-ground/60"><SkillPanel person={p} /></td></tr>}
+              {skillOf === p.id && <tr className="border-b border-line-2"><td colSpan={11} className="px-5 py-3 bg-ground/60"><SkillPanel person={p} /></td></tr>}
               </Fragment>
             ))}
-            {list.length === 0 && <tr><td colSpan={10} className="py-12 text-center text-ink-3">{grpF === '전체' && facF === 0 ? '검색 결과가 없습니다' : '고른 조건에 해당하는 사람이 없습니다'}</td></tr>}
+            {list.length === 0 && <tr><td colSpan={11} className="py-12 text-center text-ink-3">{grpF === '전체' && facF === 0 ? '검색 결과가 없습니다' : '고른 조건에 해당하는 사람이 없습니다'}</td></tr>}
           </tbody>
         </table>
       </div>

@@ -1,10 +1,11 @@
 /* 브라우저 판: /api/* 호출을 서버 없이 repo 함수로 바로 연결한다. src/app/api/* 와 같은 동작. */
 import { getDb } from './db-shim';
 import { type AttendanceKind, type Settings, getSettings, setSettings, setNeed, listAccounts, personByPhone, personByToken, addPerson, cancelRequests, proposeBoard, requestVacancies, personSkills, setSkill, listProducts, setProductNeed, monthView, confirmMonth, pendingUnavailable, decideUnavailable, requestUnavailable, setAttendance, setNote, setStopped, allRequests, autoFill, clearVacancy, confirmBoard, findOrCreatePerson, getBoard, markRead, monthSummary, myWork, adminInbox, decideLeave, requestLeave, returnBoard, weekHoursFor, nextCandidates, people, removePerson, respond, sendRequests, setProduct, unconfirmBoard, revertProposal, EDIT_ACTIONS } from '../src/lib/repo';
-import { currentShiftSeoul, todaySeoul, type Shift } from '../src/lib/shift';
+import { todaySeoul, type Shift } from '../src/lib/shift';
 import type { LeaveKind } from '../src/lib/rules';
 import { getStats } from '../src/lib/stats';
 import { importMonth, type MonthRow } from '../src/lib/month-import';
+import { importRoster, type RosterRow } from '../src/lib/roster-import';
 import { generateDay, generateMonth } from '../src/lib/planner';
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -54,10 +55,15 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
       if (!rows.length) return json({ error: '올릴 줄이 없습니다' }, 400);
       return json(importMonth(rows, { today: todaySeoul() }));
     }
+    if (path === '/api/import/roster') {
+      const rows = Array.isArray(body.rows) ? body.rows as RosterRow[] : [];
+      if (!rows.length) return json({ error: '가져올 사람이 없습니다' }, 400);
+      return json(importRoster(rows, body.apply === true));
+    }
     if (path === '/api/stats') {
       const factory = Number(u.searchParams.get('factory') ?? 2), date = u.searchParams.get('date') ?? todaySeoul();
-      const shift = (u.searchParams.get('shift') as Shift | null) ?? currentShiftSeoul(), days = Math.min(90, Math.max(7, Number(u.searchParams.get('days') ?? 30)));
-      return json(getStats(date, shift, factory, days));
+      const days = Math.min(365, Math.max(30, Number(u.searchParams.get('days') ?? 90)));
+      return json(getStats(date, factory, days));
     }
     if (path === '/api/requests') return json(allRequests());
     if (path === '/api/leaves') {

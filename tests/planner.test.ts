@@ -97,3 +97,44 @@ describe('월 근무표 짜기', () => {
     expect(getBoard(date, '주간', 1, d).assignments.filter((a) => a.post_id === 5).length).toBe(0);
   });
 });
+
+describe('근태 점수로 인력 배치 우선순위', () => {
+  const att = (d: ReturnType<typeof db>, date: string, pid: number, kind: string) => d.prepare("INSERT INTO attendance (date, shift, person_id, kind) VALUES (?,'주간',?,?)").run(date, pid, kind);
+  it('출근 조 인원이 자리보다 많으면 근태 점수 높은 사람부터 넣고, 밀린 사람은 점수와 함께 알린다', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 1 }], {}, d); // 라인 자리 1, A조 출근 2명(가A·나A) + 직책 자OP
+    att(d, '2026-10-25', 1, '결근'); att(d, '2026-10-26', 1, '결근'); // 가A 60점, 나A 80점
+    const b = getBoard(date, '주간', 1, d);
+    const r = generateDay(b.id, 'fill', d);
+    const after = getBoard(date, '주간', 1, d);
+    expect(after.assignments.filter((a) => a.post_id === 7).map((a) => a.name)).toEqual(['나A']);
+    expect(after.assignments.find((a) => a.name === '나A')?.reason).toContain('근태 80점');
+    expect(r.unplaced).toEqual(['가A 60점']);
+  });
+  it('경조사·연차는 점수를 깎지 않으므로 우선순위도 내려가지 않는다', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 1 }], {}, d);
+    att(d, '2026-10-25', 1, '경조사'); att(d, '2026-10-26', 1, '경조사'); att(d, '2026-10-27', 1, '연차');
+    att(d, '2026-10-25', 2, '결근'); // 나A 70점
+    const r = generateDay(getBoard(date, '주간', 1, d).id, 'fill', d);
+    expect(getBoard(date, '주간', 1, d).assignments.filter((a) => a.post_id === 7).map((a) => a.name)).toEqual(['가A']);
+    expect(r.unplaced).toEqual(['나A 70점']);
+  });
+  it('점수가 같으면 입사일이 빠른(근속이 긴) 사람부터', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 1 }], {}, d);
+    d.prepare("UPDATE people SET hired_on='2025-06-01' WHERE id=1").run(); d.prepare("UPDATE people SET hired_on='2019-03-02' WHERE id=2").run();
+    const r = generateDay(getBoard(date, '주간', 1, d).id, 'fill', d);
+    expect(getBoard(date, '주간', 1, d).assignments.filter((a) => a.post_id === 7).map((a) => a.name)).toEqual(['나A']);
+    expect(r.unplaced).toEqual(['가A 80점']);
+  });
+  it('자리가 넉넉하면 점수와 상관없이 모두 넣는다', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 2 }], {}, d);
+    for (const day of ['2026-10-25', '2026-10-26', '2026-10-27']) att(d, day, 1, '결근');
+    const r = generateDay(getBoard(date, '주간', 1, d).id, 'fill', d);
+    const names = getBoard(date, '주간', 1, d).assignments.filter((a) => a.post_id === 5).map((a) => a.name).sort();
+    expect(names).toEqual(['가A', '나A']);
+    expect(r.unplaced).toEqual([]);
+  });
+});

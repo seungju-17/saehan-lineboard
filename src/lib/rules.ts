@@ -1,10 +1,39 @@
 /** 화면과 서버가 같이 쓰는 순수 규칙. DB나 node 모듈을 끌어오지 않는다. */
 
-export const ATTENDANCE_KINDS = ['결근', '연차', '병가', '반차', '지각', '조퇴', '교육'] as const;
+export const ATTENDANCE_KINDS = ['결근', '연차', '병가', '경조사', '반차', '지각', '조퇴', '교육'] as const;
 export type AttendanceKind = typeof ATTENDANCE_KINDS[number];
 /** 자리를 비우는 근태(자동으로 대체 요청), 담당자가 요청 여부를 고르는 근태(반차·조퇴·교육), 기록만 하는 근태(지각) */
-export const VACATING_KINDS: AttendanceKind[] = ['결근', '연차', '병가'];
+export const VACATING_KINDS: AttendanceKind[] = ['결근', '연차', '병가', '경조사'];
 export const OPTIONAL_KINDS: AttendanceKind[] = ['반차', '조퇴', '교육'];
+
+/**
+ * 근태 점수 (100점, 최근 90일). 높을수록 대체 요청·배치에서 먼저 고려한다.
+ *  결근 40점: 결근 1회마다 10점 뺌.
+ *  지각·조퇴 20점: 1회마다 4점 뺌.
+ *  대체 협조 40점: 20점에서 시작해 수락 1건마다 5점 더하고, 거절·무응답 1건마다 5점 뺌.
+ * 경조사(결혼·장례 등)·연차·병가·반차·교육은 정당한 사유라 점수에 넣지 않는다.
+ */
+export const SCORE_RULE = {
+  days: 90,
+  absent: { max: 40, per: 10 },
+  late: { max: 20, per: 4 },
+  coop: { max: 40, start: 20, per: 5 },
+  good: 90, // 이상이면 우수
+  watch: 60, // 미만이면 관리 필요
+} as const;
+export const LATE_KINDS: AttendanceKind[] = ['지각', '조퇴'];
+export const EXCUSED_KINDS: AttendanceKind[] = ['경조사', '연차', '병가', '반차', '교육'];
+export type ScoreCounts = { absent: number; late: number; accepted: number; declined: number };
+export type ScoreParts = { absent: number; late: number; coop: number; total: number };
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+export function scoreOf(c: ScoreCounts): ScoreParts {
+  const R = SCORE_RULE;
+  const absent = clamp(R.absent.max - R.absent.per * c.absent, 0, R.absent.max);
+  const late = clamp(R.late.max - R.late.per * c.late, 0, R.late.max);
+  const coop = clamp(R.coop.start + R.coop.per * (c.accepted - c.declined), 0, R.coop.max);
+  return { absent, late, coop, total: absent + late + coop };
+}
+export function scoreGrade(total: number): '우수' | '보통' | '관리 필요' { return total >= SCORE_RULE.good ? '우수' : total >= SCORE_RULE.watch ? '보통' : '관리 필요'; }
 
 /** 근무자가 폰에서 신청할 수 있는 휴가 종류 */
 export const LEAVE_KINDS = ['연차', '반차', '병가'] as const;
