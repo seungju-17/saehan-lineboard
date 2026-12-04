@@ -59,6 +59,33 @@ function consecutiveDaysBefore(personId: number, date: string, db: DB): number {
   return n;
 }
 
+export type NeedPost = { id: number; code: string; kind: string; unmanned: number; fixed: number; product: string | null; need: number | null; stopped: number; vacant: number };
+/** 표의 자리마다 필요 인원. null = 이번 교대에 채우지 않는 자리(무인·부동·안 돌리는 라인).
+ *  직책은 1명, 지원 자리는 적힌 만큼, 기계 라인은 적힌 값 → 제품 기준 인원 → 지난 표에서 그 제품으로 보통 선 인원. 쓰지는 않고 계산만 한다. */
+export function boardNeeds(boardId: number, db: DB = getDb()): { posts: NeedPost[]; needs: Map<number, number | null> } {
+  const b = db.prepare('SELECT date, factory_id FROM boards WHERE id=?').get(boardId) as { date: string; factory_id: number };
+  const posts = db.prepare(`SELECT po.id, po.code, po.kind, po.unmanned, po.fixed, bp.product, bp.need, COALESCE(bp.stopped,0) stopped, COALESCE(bp.vacant,0) vacant
+    FROM posts po LEFT JOIN board_posts bp ON bp.board_id=? AND bp.post_id=po.id WHERE po.factory_id=? AND po.active=1 ORDER BY po.fixed DESC, po.sort`).all(boardId, b.factory_id) as NeedPost[];
+  const std = new Map((db.prepare('SELECT name, need FROM products WHERE factory_id=?').all(b.factory_id) as { name: string; need: number }[]).map((r) => [r.name, r.need]));
+  const needs = new Map<number, number | null>();
+  for (const po of posts) {
+    let need: number | null;
+    if (po.stopped || po.unmanned) need = null;
+    else if (po.fixed) need = 1;
+    else if (po.kind !== 'machine') need = po.need ?? 0;
+    else if (!po.product && !(po.need ?? 0)) need = null;
+    else if (po.need !== null) need = po.need;
+    else if (po.product && std.has(po.product)) need = std.get(po.product)!;
+    else {
+      const counts = po.product ? (db.prepare(`SELECT COUNT(DISTINCT a.person_id) c FROM assignments a JOIN boards bo ON bo.id=a.board_id JOIN board_posts bp ON bp.board_id=a.board_id AND bp.post_id=a.post_id
+        WHERE a.post_id=? AND bp.product=? AND bo.date<? GROUP BY a.board_id`).all(po.id, po.product, b.date) as { c: number }[]).map((r) => r.c) : [];
+      need = typicalHeadcount(counts, 1);
+    }
+    needs.set(po.id, need);
+  }
+  return { posts, needs };
+}
+
 /** 표 하나 짜기. 반환: 채운 수, 못 채운 자리, 배치 못 한 출근자 */
 export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = getDb(), ctx?: Ctx): { filled: number; vacant: { code: string; missing: number }[]; unplaced: string[]; skippedWaiting: number; noPlan: boolean } {
   const b = db.prepare('SELECT date, shift, factory_id, status FROM boards WHERE id=?').get(boardId) as { date: string; shift: Shift; factory_id: number; status: string };
@@ -90,36 +117,16 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
   const home = new Map((db.prepare('SELECT id, home_factory_id FROM people').all() as { id: number; home_factory_id: number | null }[]).map((r) => [r.id, r.home_factory_id]));
   const tier = (p: Person): number => (p.work_type === '교대' && p.grp === onDutyOf(p) ? 0 : p.work_type === '주간고정' && b.shift === '주간' ? 1 : p.work_type === '임시' ? 2 : 9) + (home.get(p.id) === b.factory_id ? 0 : 0.5);
   const pool = c.people.filter((p) => tier(p) < 9 && can(p)).sort((a, z) => tier(a) - tier(z));
-  // 자리: 제품이 있거나 필요 인원이 적힌 유인 라인 + 직책 자리
-  const posts = db.prepare(`SELECT po.id, po.code, po.kind, po.unmanned, po.fixed, bp.product, bp.need, COALESCE(bp.stopped,0) stopped, COALESCE(bp.vacant,0) vacant
-    FROM posts po LEFT JOIN board_posts bp ON bp.board_id=? AND bp.post_id=po.id WHERE po.factory_id=? AND po.active=1 ORDER BY po.fixed DESC, po.sort`).all(boardId, b.factory_id) as
-    { id: number; code: string; kind: string; unmanned: number; fixed: number; product: string | null; need: number | null; stopped: number; vacant: number }[];
+  const { posts, needs } = boardNeeds(boardId, db);
   const cnt = counters(month, b.factory_id, db);
   const used = new Set<number>((db.prepare('SELECT person_id FROM assignments WHERE board_id=?').all(boardId) as { person_id: number }[]).map((r) => r.person_id));
   const insert = db.prepare("INSERT OR IGNORE INTO assignments (board_id, post_id, person_id, source, reason) VALUES (?,?,?,'자동',?)");
   let filled = 0; const vacant: { code: string; missing: number }[] = []; let skippedWaiting = 0;
   // 대체 요청이 나가 답을 기다리는 자리는 건드리지 않는다 (수락이 오면 겹친다)
   const waiting = new Set((db.prepare("SELECT DISTINCT post_id FROM requests WHERE board_id=? AND status='발송'").all(boardId) as { post_id: number }[]).map((r) => r.post_id));
-  const std = new Map((db.prepare('SELECT name, need FROM products WHERE factory_id=?').all(b.factory_id) as { name: string; need: number }[]).map((r) => [r.name, r.need]));
   const haveOf = (postId: number): number => (db.prepare('SELECT COUNT(*) c FROM assignments WHERE board_id=? AND post_id=?').get(boardId, postId) as { c: number }).c;
-  // 자리마다 필요 인원. null = 이번 교대에 채우지 않는 자리
-  const needs = new Map<number, number | null>();
-  for (const po of posts) {
-    let need: number | null;
-    if (po.stopped || po.unmanned) need = null;
-    else if (po.fixed) need = 1; // 직책은 한 명
-    else if (po.kind !== 'machine') need = po.need ?? 0; // 지원 자리는 적힌 만큼만
-    else if (!po.product && !(po.need ?? 0)) need = null; // 안 돌리는 라인
-    else if (po.need !== null) need = po.need;
-    else if (po.product && std.has(po.product)) need = std.get(po.product)!;
-    else {
-      const counts = po.product ? (db.prepare(`SELECT COUNT(DISTINCT a.person_id) c FROM assignments a JOIN boards bo ON bo.id=a.board_id JOIN board_posts bp ON bp.board_id=a.board_id AND bp.post_id=a.post_id
-        WHERE a.post_id=? AND bp.product=? AND bo.date<? GROUP BY a.board_id`).all(po.id, po.product, b.date) as { c: number }[]).map((r) => r.c) : [];
-      need = typicalHeadcount(counts, 1);
-    }
-    if (need !== null && po.kind === 'machine' && po.need === null && need > 0) { db.prepare('INSERT INTO board_posts (board_id, post_id, need) VALUES (?,?,?) ON CONFLICT(board_id, post_id) DO UPDATE SET need=excluded.need').run(boardId, po.id, need); }
-    needs.set(po.id, need);
-  }
+  // 정해지지 않았던 기계 라인 필요 인원은 표에 적어 둔다(표에서 보이고 다시 짜도 같게)
+  for (const po of posts) { const need = needs.get(po.id); if (need !== null && need !== undefined && po.kind === 'machine' && po.need === null && need > 0) db.prepare('INSERT INTO board_posts (board_id, post_id, need) VALUES (?,?,?) ON CONFLICT(board_id, post_id) DO UPDATE SET need=excluded.need').run(boardId, po.id, need); }
   // 근태 점수로 고르기: 직책을 채운 뒤, 이 공장 출근 조 인원이 남은 라인 자리보다 많으면 점수 낮은 사람을 뒤로 돌린다(reserve).
   let reserve: Set<number> | null = null;
   const pickByScore = (): Set<number> => {

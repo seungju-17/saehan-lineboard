@@ -9,6 +9,7 @@ export function toHash(path: string): string {
   const p = path.split('?')[0].replace(/^\//, '');
   if (p.startsWith('r/')) return 'r-' + p.slice(2);
   if (p.startsWith('me/')) return 'me-' + p.slice(3);
+  if (p.startsWith('v/')) return 'v-' + p.slice(2);
   return p || 'today';
 }
 export function currentPath(): string {
@@ -16,6 +17,7 @@ export function currentPath(): string {
   if (!h) return '/today';
   if (h.startsWith('r-')) return '/r/' + h.slice(2);
   if (h.startsWith('me-')) return '/me/' + h.slice(3);
+  if (h.startsWith('v-')) return '/v/' + h.slice(2);
   return '/' + h;
 }
 /** 주소 이동. 물음표 뒤 값(date·shift·factory)은 주소의 검색 부분에 두고 해시로 화면을 바꾼다. 같은 화면이면 강제로 다시 그리게 한다. */

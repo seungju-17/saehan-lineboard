@@ -7,6 +7,8 @@ import { getStats } from '../src/lib/stats';
 import { importMonth, type MonthRow } from '../src/lib/month-import';
 import { importRoster, type RosterRow } from '../src/lib/roster-import';
 import { generateDay, generateMonth } from '../src/lib/planner';
+import { staffingWeek } from '../src/lib/staffing';
+import { cancelVendorRequest, createVendorRequest, updateVendor, vendorAnswer, vendorView, type VendorGender } from '../src/lib/outsource';
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -125,6 +127,20 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
       if (p) return json({ kind: 'worker', name: p.name });
       // 체험판은 로그인 없이 담당자로 들어온 것으로 본다
       return json({ kind: 'admin', id: 0, name: '지원팀 담당자', role: '담당자', factory_id: null });
+    }
+    if (path === '/api/staffing') {
+      if (method === 'GET') return json(staffingWeek(u.searchParams.get('date') ?? todaySeoul()));
+      let who = '관리자'; try { const r = localStorage.getItem('lb_role'); if (r) who = (JSON.parse(r) as { name: string }).name; } catch { /* 저장소 없음 */ }
+      let r: { ok: boolean; message: string };
+      if (body.action === 'request') r = createVendorRequest({ vendorId: Number(body.vendorId), date: String(body.date), shift: body.shift as Shift, factoryId: Number(body.factoryId), gender: body.gender as VendorGender, count: Number(body.count), note: (body.note as string | null) ?? null, by: who });
+      else if (body.action === 'cancel') r = cancelVendorRequest(Number(body.id));
+      else if (body.action === 'vendor') r = updateVendor(Number(body.id), { name: body.name as string | undefined, contact: (body.contact as string | null | undefined) });
+      else return json({ error: 'action' }, 400);
+      return json(r, r.ok ? 200 : 409);
+    }
+    if (path === '/api/public/vendor') {
+      if (method === 'GET') { const v = vendorView(u.searchParams.get('token') ?? ''); return v ? json(v) : json({ error: '링크가 올바르지 않습니다' }, 404); }
+      const r = vendorAnswer(String(body.token ?? ''), Number(body.id), Number(body.confirmed), (body.reply as string | null) ?? null); return json(r, r.ok ? 200 : 409);
     }
     if (path === '/api/public/respond') {
       const r = respond(String(body.token ?? ''), body.action as 'accept' | 'decline');

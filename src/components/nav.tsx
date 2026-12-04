@@ -11,6 +11,7 @@ import { toggleRail, useRailWide } from '@/lib/rail-state';
 const ITEMS: { href: string; label: string; icon: React.ReactNode }[] = [
   { href: '/today', label: '오늘 배치', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 9h18M8 2v4M16 2v4" /></svg> },
   { href: '/month', label: '월 근무표', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 9h18M8 2v4M16 2v4M7 13h3M14 13h3M7 17h3M14 17h3" /></svg> },
+  { href: '/staffing', label: '인원 과부족', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="7" r="3" /><path d="M2.5 19a5.5 5.5 0 0 1 11 0M17 8v6M14 11h6" /></svg> },
   { href: '/dashboard', label: '현황', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg> },
   { href: '/requests', label: '대체 요청', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3" /></svg> },
   { href: '/inbox', label: '알림', icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4" /></svg> },
@@ -54,7 +55,7 @@ export function Nav(): React.ReactElement {
   const s = useSession();
   const role = s?.kind === 'admin' ? s.role : undefined;
   const wide = useRailWide();
-  const shown = ITEMS.filter((it) => CAN.manage(role) || (it.href !== '/people' && it.href !== '/settings'));
+  const shown = ITEMS.filter((it) => CAN.manage(role) || (it.href !== '/people' && it.href !== '/settings' && it.href !== '/staffing'));
   const pending = usePending(path);
   return (
     <aside className={`print:hidden bg-rail text-white lg:shrink-0 lg:min-h-[calc(100vh-3.5rem)] lg:sticky lg:top-14 lg:self-start ${wide ? 'lg:w-[200px]' : 'lg:w-[72px]'}`}>

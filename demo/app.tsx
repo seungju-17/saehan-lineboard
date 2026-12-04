@@ -7,6 +7,8 @@ import { Dashboard } from '../src/components/dashboard';
 import { MonthBoard } from '../src/components/month-board';
 import { PrintBoard } from '../src/components/print-board';
 import { NoticeView } from '../src/components/notice-view';
+import { Staffing } from '../src/components/staffing';
+import { VendorView } from '../src/components/vendor-view';
 import { noticeBlocks } from '../src/lib/notice';
 import { Respond } from '../src/app/(public)/r/[token]/respond';
 import { MyWork } from '../src/app/(public)/me/[token]/my-work';
@@ -70,11 +72,11 @@ function Mark(): React.ReactElement {
   return <span className="grid grid-cols-2 gap-0.5 w-3.5 h-3.5" aria-hidden><i className="bg-brand rounded-[1px]" /><i className="bg-brand/40 rounded-[1px]" /><i className="bg-brand/40 rounded-[1px]" /><i className="bg-brand rounded-[1px]" /></span>;
 }
 
-function Public({ children, back }: { children: React.ReactNode; back?: boolean }): React.ReactElement {
+function Public({ children, back, label }: { children: React.ReactNode; back?: boolean; label?: string }): React.ReactElement {
   return (
     <main className="min-h-screen bg-ground">
       <div className="mx-auto max-w-md min-h-screen bg-white px-5 py-6 pb-24 flex flex-col gap-6">
-        <div className="flex items-center gap-2.5 text-ink-3"><img src={LOGO} alt="새한프라텍" className="h-[18px] w-auto" /><span className="text-xs">근무자 휴대폰 화면</span></div>
+        <div className="flex items-center gap-2.5 text-ink-3"><img src={LOGO} alt="새한프라텍" className="h-[18px] w-auto" /><span className="text-xs">{label ?? '근무자 휴대폰 화면'}</span></div>
         {children}
         {back !== false && <a href="/today" className="mt-auto text-sm text-ink-3 underline underline-offset-2">담당자 화면으로 돌아가기</a>}
       </div>
@@ -144,12 +146,14 @@ export function App(): React.ReactElement {
   if (path.startsWith('/r/')) return <><Public><RespondPage token={path.slice(3)} /></Public><Confirm q={q} onDone={() => setQ(null)} /></>;
   if (path.startsWith('/me/')) return <Public><MyWork token={path.slice(4)} /></Public>;
   if (path === '/me') return <Public><MyWork /></Public>;
+  if (path.startsWith('/v/')) return <Public label="협력 업체 휴대폰 화면"><VendorView token={path.slice(3)} /></Public>;
   if (path === '/requests') page = <Requests key="req" initial={requests} />;
   else if (path === '/people') page = <People key="ppl" initial={ppl} maxHours={getSettings().week_max_hours} shiftHours={getSettings().shift_hours} />;
   else if (path === '/inbox') page = <Inbox key="inbox" initial={inbox} />;
   else if (path === '/settings') page = <SettingsForm key="set" initial={getSettings()} lines={listPosts()} />;
   else if (path === '/dashboard') page = <Dashboard />;
   else if (path === '/month') page = <MonthBoard />;
+  else if (path === '/staffing') page = <Staffing />;
   else if (path === '/print') page = <PrintView />;
   else if (path === '/notice') page = <NoticeDemo />;
   else if (path === '/login') page = <DemoLogin />;

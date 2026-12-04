@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { COOKIE, ME_COOKIE, parseMe, parseSession } from '@/lib/auth';
 
 /** 관리자 화면·API는 관리자 세션, 근무자 화면은 근무자 세션(또는 개인 링크 토큰)이 있어야 한다. */
-const PUBLIC = [/^\/login/, /^\/r\//, /^\/me\/.+/, /^\/api\/public\//, /^\/api\/login/, /^\/api\/session/];
+const PUBLIC = [/^\/login/, /^\/r\//, /^\/v\/.+/, /^\/me\/.+/, /^\/api\/public\//, /^\/api\/login/, /^\/api\/session/];
 
 export function proxy(req: NextRequest): NextResponse {
   const { pathname } = req.nextUrl;

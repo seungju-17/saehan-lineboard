@@ -56,6 +56,13 @@ CREATE TABLE IF NOT EXISTS unavailable (
   id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('날짜','요일')),
   date TEXT, weekday INTEGER, shift TEXT CHECK (shift IN ('주간','야간')), note TEXT, status TEXT NOT NULL DEFAULT '신청' CHECK (status IN ('신청','승인','거절')),
   reply TEXT, decided_by TEXT, created_at TEXT DEFAULT (datetime('now','localtime')), decided_at TEXT);
+CREATE TABLE IF NOT EXISTS vendors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT, token TEXT UNIQUE NOT NULL, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS vendor_requests (
+  id INTEGER PRIMARY KEY, vendor_id INTEGER NOT NULL REFERENCES vendors(id), date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')),
+  factory_id INTEGER NOT NULL REFERENCES factories(id), gender TEXT NOT NULL CHECK (gender IN ('여','남','무관')), count INTEGER NOT NULL CHECK (count > 0),
+  confirmed INTEGER, status TEXT NOT NULL DEFAULT '요청' CHECK (status IN ('요청','확정','취소')), note TEXT, reply TEXT, created_by TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')), answered_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_vreq_date ON vendor_requests(date, shift, factory_id);
 `;
 
 export type DB = Database.Database;
