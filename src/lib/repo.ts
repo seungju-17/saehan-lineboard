@@ -188,6 +188,11 @@ export function setSkill(personId: number, postId: number, level: SkillLevel | n
   db.prepare('INSERT INTO skills (person_id, post_id, level) VALUES (?,?,?) ON CONFLICT(person_id, post_id) DO UPDATE SET level=excluded.level').run(personId, postId, level);
 }
 
+/** 여자 업무(품질검사) 라인: 기계 라인. 남자는 그 라인을 해 봤거나 숙련도가 정해진 경우만 후보가 된다(engine.womenOk). */
+export function womenPosts(db: DB = getDb()): Set<number> {
+  return new Set((db.prepare("SELECT id FROM posts WHERE kind='machine'").all() as { id: number }[]).map((r) => r.id));
+}
+
 function rankContext(date: string, shift: Shift, factoryId: number, db: DB) {
   const st = getSettings(db);
   // 경험은 그날 기준 지난 180일. 그 사이에 기록이 없으면(자료 공백·체험판) 가장 최근 기록 180일치를 대신 본다.
@@ -202,7 +207,7 @@ function rankContext(date: string, shift: Shift, factoryId: number, db: DB) {
   for (const r of db.prepare("SELECT DISTINCT r.vacated_person_id person_id FROM requests r JOIN boards b ON b.id=r.board_id WHERE b.date=? AND r.vacated_person_id IS NOT NULL").all(date) as { person_id: number }[]) today.add(r.person_id);
   const recent = new Map<number, number>();
   for (const r of db.prepare(`SELECT a.person_id FROM assignments a JOIN boards b ON b.id=a.board_id WHERE a.source='대체' AND b.date>=? AND b.date<?`).all(recentSince, date) as { person_id: number }[]) recent.set(r.person_id, (recent.get(r.person_id) ?? 0) + 1);
-  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours };
+  return { people: people(db), skills: skillMap(factoryId, db), experience: aggregateExperience(hist), assignedThatDay: today, recentSubs: recent, weekHours: weekHoursFor(date, db, st.shift_hours), shiftHours: st.shift_hours, maxWeekHours: st.week_max_hours, womenPosts: womenPosts(db) };
 }
 
 /** 라인별 "+ 이름" 추천: 그 라인 경험자 중 오늘 투입 가능한 사람 */
@@ -212,7 +217,7 @@ function suggestionsFor(date: string, shift: Shift, factoryId: number, ps: Post[
   const out: Board['suggestions'] = {};
   const assignedHere = new Set(assignments.map((a) => a.person_id));
   for (const p of ps) {
-    const c = rankCandidates({ date, shift, postId: p.id, product: null, people: ctx.people, experience: ctx.experience, assignedThatDay: new Set([...ctx.assignedThatDay, ...assignedHere]), recentSubs: ctx.recentSubs, skills: ctx.skills, weekHours: ctx.weekHours, shiftHours: ctx.shiftHours, maxWeekHours: ctx.maxWeekHours, limit: 8 });
+    const c = rankCandidates({ date, shift, postId: p.id, product: null, people: ctx.people, experience: ctx.experience, assignedThatDay: new Set([...ctx.assignedThatDay, ...assignedHere]), recentSubs: ctx.recentSubs, skills: ctx.skills, weekHours: ctx.weekHours, shiftHours: ctx.shiftHours, maxWeekHours: ctx.maxWeekHours, womenPosts: ctx.womenPosts, limit: 8 });
     out[p.id] = c.map((x) => ({ id: x.personId, name: x.name, affiliation: pmap.get(x.personId)?.affiliation ?? null, hint: x.reasons.slice(0, 2).join(' · ') }));
   }
   return out;
@@ -672,7 +677,7 @@ export function myWork(tok: string, db: DB = getDb()) {
   if (!p) return null;
   const today = todaySeoul();
   const rows = db.prepare(`SELECT b.date, b.shift, b.status, b.factory_id, po.name AS post, bp.product FROM assignments a JOIN boards b ON b.id=a.board_id JOIN posts po ON po.id=a.post_id
-    LEFT JOIN board_posts bp ON bp.board_id=a.board_id AND bp.post_id=a.post_id WHERE a.person_id=? AND b.date BETWEEN ? AND ? ORDER BY b.date, b.shift`).all(p.id, addDays(today, -1), addDays(today, 6)) as { date: string; shift: Shift; status: string; factory_id: number; post: string; product: string | null }[];
+    LEFT JOIN board_posts bp ON bp.board_id=a.board_id AND bp.post_id=a.post_id WHERE a.person_id=? AND b.date BETWEEN ? AND ? ORDER BY b.date, b.shift`).all(p.id, addDays(weekRange(today).from, 0), addDays(weekRange(today).from, 13)) as { date: string; shift: Shift; status: string; factory_id: number; post: string; product: string | null }[];
   const messages = db.prepare('SELECT id, kind, body, link, channel, sent_at, read_at FROM messages WHERE person_id=? ORDER BY sent_at DESC LIMIT 30').all(p.id) as { id: number; kind: string; body: string; link: string | null; channel: string; sent_at: string; read_at: string | null }[];
   const facs = new Map(factories(db).map((f) => [f.id, f.name]));
   expireDue(db);
@@ -690,7 +695,17 @@ export function myWork(tok: string, db: DB = getDb()) {
   const workDays = (db.prepare(`SELECT b.date, b.shift, b.factory_id, MIN(po.name) AS post FROM assignments a JOIN boards b ON b.id=a.board_id JOIN posts po ON po.id=a.post_id
     WHERE a.person_id=? AND b.date>=? GROUP BY b.date, b.shift, b.factory_id ORDER BY b.date, b.shift`).all(p.id, addDays(today, -400)) as { date: string; shift: Shift; factory_id: number; post: string }[])
     .map((w) => ({ date: w.date, shift: w.shift, factory: facs.get(w.factory_id) ?? '', post: w.post }));
-  const g = groupsOn(today, teamOf(p));
+  // 2주 근무표(이번 주 월요일부터 14일): 조 달력으로 주간·야간·휴무를 정하고, 출근 공장은 소속 공장. 표에 배치되면 화면에서 그 배치가 앞선다.
+  const team = teamOf(p);
+  const planOf = (date: string): '주간' | '야간' | '휴무' | null => {
+    if (p.work_type === '교대' && ['A', 'B', 'C'].includes(p.grp)) { const gg = groupsOn(date, team); return p.grp === gg.day ? '주간' : p.grp === gg.night ? '야간' : '휴무'; }
+    if (p.work_type === '주간고정') { const wd = new Date(date + 'T00:00:00Z').getUTCDay(); return wd === 0 || wd === 6 ? '휴무' : '주간'; }
+    return null; // 임시 인원은 조 달력이 없다
+  };
+  const schedule = Array.from({ length: 14 }, (_, i) => { const date = addDays(w.from, i); return { date, plan: planOf(date) }; });
+  const facName = p.home_factory_id ? facs.get(p.home_factory_id) ?? '' : '';
+  const homeFactory = team === 'PE' ? facName.replace(/\s*PET$/, '') + ' PE' : facName;
+  const g = groupsOn(today, team);
   const dayType = p.work_type === '교대' && ['A', 'B', 'C'].includes(p.grp) ? (p.grp === g.day ? '주간' : p.grp === g.night ? '야간' : '휴무') : p.work_type;
   return {
     person: { ...p, phone: (db.prepare('SELECT phone FROM people WHERE id=?').get(p.id) as { phone: string | null }).phone },
@@ -699,7 +714,7 @@ export function myWork(tok: string, db: DB = getDb()) {
     messages,
     openRequests: open.map((r) => ({ ...r, factory: facs.get(r.factory_id) ?? '' })),
     week: { from: w.from, to: w.to, shifts: weekShifts, hours: weekShifts * st.shift_hours, plannedShifts: weekPlanned, plannedHours: weekPlanned * st.shift_hours, max: st.week_max_hours, shiftHours: st.shift_hours },
-    attendance, leaves, unavailable: myUnavailable(p.id, db), workDays,
+    attendance, leaves, unavailable: myUnavailable(p.id, db), workDays, schedule, homeFactory,
   };
 }
 export function markRead(tok: string, messageId: number, db: DB = getDb()): boolean {

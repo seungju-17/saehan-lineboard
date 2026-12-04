@@ -1,7 +1,7 @@
 import { groupsOn, type Shift, type Team } from './shift';
 
 /** team: 교대 달력이 팀마다 하루씩 다르다(shift.ts TEAM_LAG). 없으면 PET 달력. */
-export type Person = { id: number; name: string; grp: string; work_type: '교대' | '주간고정' | '임시'; active: number; role?: string | null; team?: Team; hired_on?: string | null };
+export type Person = { id: number; name: string; grp: string; work_type: '교대' | '주간고정' | '임시'; active: number; role?: string | null; team?: Team; hired_on?: string | null; gender?: string | null };
 export type Experience = { personId: number; postId: number; product: string | null; count: number };
 export type Candidate = { personId: number; name: string; score: number; reasons: string[] };
 /** 사람별·라인별 숙련도. 불가면 후보에서 빠지고, 숙련이면 앞에 선다. 정하지 않은 라인은 과거 기록으로만 본다. */
@@ -25,6 +25,8 @@ export function rankCandidates(i: {
   /** 이번 주 근무시간(교대 수 × 한 교대 시간). 있으면 이유에 표시하고, 한 교대를 더해 상한을 넘는 사람은 뺀다 */
   weekHours?: Map<number, number>; shiftHours?: number; maxWeekHours?: number;
   skills?: SkillMap;
+  /** 여자 업무(품질검사) 라인. 남자는 그 라인을 해 봤거나 숙련도가 정해진 경우만 후보가 된다. */
+  womenPosts?: Set<number>;
 }): Candidate[] {
   const byP = new Map<number, Experience[]>();
   for (const e of i.experience) { if (!byP.has(e.personId)) byP.set(e.personId, []); byP.get(e.personId)!.push(e); }
@@ -37,6 +39,7 @@ export function rankCandidates(i: {
     if (lv === '불가') continue; // 이 라인은 못 하는 사람
     const rows = byP.get(p.id) ?? [];
     const post = rows.filter((r) => r.postId === i.postId).reduce((s, r) => s + r.count, 0);
+    if (i.womenPosts?.has(i.postId) && !womenOk(p, lv, post)) continue;
     const prod = i.product ? rows.filter((r) => r.product === i.product).reduce((s, r) => s + r.count, 0) : 0;
     const fac = rows.reduce((s, r) => s + r.count, 0);
     if ((i.requireExperience ?? true) && fac === 0 && !lv) continue; // 기록도 없고 숙련도도 안 정했으면 뺀다
@@ -54,6 +57,12 @@ export function rankCandidates(i: {
   }
   out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'ko'));
   return out.slice(0, i.limit ?? 3);
+}
+
+/** 여자 업무(품질검사) 라인에 세워도 되는가. 여자·성별 모름은 된다. 남자는 그 라인 숙련도가 정해졌거나(가능·숙련) 그 라인에 선 적이 있을 때만.
+ *  여자는 남자 업무(지원·운반)도 할 수 있으므로 반대 방향 제한은 없다. */
+export function womenOk(p: Person, lv: SkillLevel | undefined, postCount: number): boolean {
+  return p.gender !== 'M' || (lv !== undefined && lv !== '불가') || postCount > 0;
 }
 
 export function aggregateExperience(rows: { personId: number; postId: number; product: string | null }[]): Experience[] {
@@ -91,6 +100,8 @@ export function rankForSlot(i: {
   counters: Map<number, SlotCounters>; isNight: boolean; isWeekend: boolean; fairNight: boolean; fairWeekend: boolean;
   /** 직책 자리면 그 자리를 가장 많이 맡았던 사람을 우선 */
   fixedPreference?: Map<number, number>;
+  /** 여자 업무(품질검사) 라인이면 true */
+  womenOnly?: boolean;
 }): { personId: number; score: number; reason: string }[] {
   const byP = new Map<number, Experience[]>();
   for (const e of i.experience) { if (!byP.has(e.personId)) byP.set(e.personId, []); byP.get(e.personId)!.push(e); }
@@ -100,6 +111,7 @@ export function rankForSlot(i: {
     if (lv === '불가') continue;
     const rows = byP.get(p.id) ?? [];
     const post = rows.filter((r) => r.postId === i.postId).reduce((s, r) => s + r.count, 0);
+    if (i.womenOnly && !womenOk(p, lv, post)) continue;
     const prod = i.product ? rows.filter((r) => r.product === i.product).reduce((s, r) => s + r.count, 0) : 0;
     const c = i.counters.get(p.id) ?? { shifts: 0, nights: 0, weekends: 0 };
     let score = post * 10 + prod * 3 + (lv === '숙련' ? 40 : lv === '가능' ? 5 : 0) + (i.fixedPreference?.get(p.id) ?? 0) * 50;
@@ -114,4 +126,33 @@ export function rankForSlot(i: {
   }
   out.sort((a, b) => b.score - a.score || a.personId - b.personId);
   return out;
+}
+
+/** 임시(일용직) 인원 나누기. 자동 배치는 라인 순서대로 교대 인원을 먼저 쓰므로 뒤쪽 라인에 임시 인원이 몰린다.
+ *  임시가 가장 많은 라인과 가장 적은 라인의 차이가 2명 이상이면, 임시 한 명과 교대 인원 한 명을 맞바꾼다.
+ *  옮기는 교대 인원은 지금 라인 경험이 가장 적은 사람, 옮기는 임시는 지금 라인 경험이 가장 적은 사람.
+ *  canStand가 false인 자리(불가 라인, 남자의 품질검사 라인)로는 옮기지 않는다. 담당자가 직접 넣은 사람(movable=false)은 그대로 둔다. */
+export type SpreadLine = { postId: number; members: { personId: number; temp: boolean; movable: boolean }[] };
+export function spreadTemps(lines: SpreadLine[], canStand: (personId: number, postId: number) => boolean, expOn: (personId: number, postId: number) => number): { temp: number; regular: number; from: number; to: number }[] {
+  const swaps: { temp: number; regular: number; from: number; to: number }[] = [];
+  const L = lines.map((l) => ({ postId: l.postId, members: l.members.map((m) => ({ ...m })) }));
+  const temps = (l: SpreadLine): number => l.members.filter((m) => m.temp).length;
+  for (let guard = 0; guard < 50; guard++) {
+    let done = false;
+    const byTemps = [...L].sort((a, z) => temps(z) - temps(a));
+    for (const x of byTemps) {
+      for (const y of [...byTemps].reverse()) {
+        if (x === y || temps(x) - temps(y) < 2) continue;
+        const t = x.members.filter((m) => m.temp && m.movable && canStand(m.personId, y.postId)).sort((a, z) => expOn(a.personId, x.postId) - expOn(z.personId, x.postId))[0];
+        const r = y.members.filter((m) => !m.temp && m.movable && canStand(m.personId, x.postId)).sort((a, z) => expOn(a.personId, y.postId) - expOn(z.personId, y.postId) || expOn(z.personId, x.postId) - expOn(a.personId, x.postId))[0];
+        if (!t || !r) continue;
+        x.members = x.members.filter((m) => m !== t).concat(r); y.members = y.members.filter((m) => m !== r).concat(t);
+        swaps.push({ temp: t.personId, regular: r.personId, from: x.postId, to: y.postId });
+        done = true; break;
+      }
+      if (done) break;
+    }
+    if (!done) break;
+  }
+  return swaps;
 }

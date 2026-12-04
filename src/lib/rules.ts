@@ -36,7 +36,12 @@ export function scoreOf(c: ScoreCounts): ScoreParts {
 export function scoreGrade(total: number): '우수' | '보통' | '관리 필요' { return total >= SCORE_RULE.good ? '우수' : total >= SCORE_RULE.watch ? '보통' : '관리 필요'; }
 
 /** 근무자가 폰에서 신청할 수 있는 휴가 종류 */
-export const LEAVE_KINDS = ['연차', '반차', '병가'] as const;
+export const LEAVE_KINDS = ['연차', '반차', '병가', '경조사'] as const;
+/** 근무자가 휴무를 신청할 때 고르는 사유. 글을 쓰지 않고 누르기만 한다. 사유가 휴가 종류를 정하고(반나절이면 반차), 사유 이름은 메모로 남는다. */
+export const LEAVE_REASONS: { label: string; kind: '연차' | '병가' | '경조사'; half: boolean }[] = [
+  { label: '병원', kind: '병가', half: true }, { label: '경조사', kind: '경조사', half: false },
+  { label: '개인 사정', kind: '연차', half: true }, { label: '가족 일', kind: '연차', half: true }, { label: '기타', kind: '연차', half: true },
+];
 export type LeaveKind = typeof LEAVE_KINDS[number];
 
 export type VacancyInput = { kind: string; unmanned: number; product: string | null; vacant: number; stopped: number; need?: number | null };

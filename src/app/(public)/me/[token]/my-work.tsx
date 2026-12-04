@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { addDays, fmtKo, fmtShort, SHIFT_HOURS } from '@/lib/shift';
 import { groupColor } from '@/lib/colors';
-import { LEAVE_KINDS, type LeaveKind } from '@/lib/rules';
+import { LEAVE_REASONS } from '@/lib/rules';
 
 type Data = {
   person: { id: number; name: string; affiliation: string | null; grp: string; work_type: string; phone: string | null };
@@ -15,6 +15,8 @@ type Data = {
   leaves: { id: number; date: string; shift: string; kind: string; note: string | null; status: string; reply: string | null }[];
   unavailable?: { id: number; kind: '날짜' | '요일'; date: string | null; weekday: number | null; shift: string | null; note: string | null; status: string; reply: string | null }[];
   workDays: { date: string; shift: string; factory: string; post: string }[];
+  schedule?: { date: string; plan: '주간' | '야간' | '휴무' | null }[];
+  homeFactory?: string;
   error?: string;
 };
 type Tab = 'work' | 'requests' | 'attendance' | 'inbox';
@@ -24,6 +26,10 @@ const ATT: Record<string, { ink: string; bg: string }> = {
   결근: { ink: '#c8362b', bg: '#fdecec' }, 지각: { ink: '#d97f1f', bg: '#fdf0e0' }, 조퇴: { ink: '#d97f1f', bg: '#fdf0e0' }, 반차: { ink: '#d97f1f', bg: '#fdf0e0' },
   연차: { ink: '#2b63d9', bg: '#e3ebfa' }, 병가: { ink: '#2a9d6f', bg: '#e1f4ec' }, 교육: { ink: '#4f5b73', bg: '#e8ecf3' }, 경조사: { ink: '#4f5b73', bg: '#e8ecf3' },
 };
+type Shift2 = '주간' | '야간';
+/** 하루 칸: 조 달력(plan) 위에 표 배치·휴가·근태를 얹어 그날 무엇을 하는지 한 줄로 */
+type DayView = { date: string; mark: string; tone: 'day' | 'night' | 'off' | 'att' | 'wait'; att?: string; title: string; sub: string; shift: Shift2 | null; canLeave: boolean };
+const MARK: Record<DayView['tone'], string> = { day: 'bg-brand-soft text-brand', night: 'bg-navy text-white', off: 'bg-chip text-ink-3', att: '', wait: 'bg-wait-bg text-wait' };
 const Chip = ({ kind }: { kind: string }): React.ReactElement => { const c = ATT[kind] ?? ATT['교육']; return <span className="inline-flex items-center h-6 px-2 rounded text-[12px] font-semibold" style={{ color: c.ink, background: c.bg }}>{kind}</span>; };
 
 /** 근무자 화면. 개인 링크(token)로 열거나, 근무자 로그인 뒤 /me 로 연다. 폰 한 손 조작 기준. */
@@ -35,7 +41,8 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [unOpen, setUnOpen] = useState(false);
   const [un, setUn] = useState<{ kind: '날짜' | '요일'; date: string; weekday: number; shift: '' | '주간' | '야간'; note: string }>({ kind: '날짜', date: '', weekday: 1, shift: '', note: '' });
-  const [lv, setLv] = useState<{ date: string; shift: '주간' | '야간'; kind: LeaveKind; note: string }>({ date: '', shift: '주간', kind: '연차', note: '' });
+  const [lv, setLv] = useState<{ date: string; shift: Shift2; reason: string; half: boolean }>({ date: '', shift: '주간', reason: '', half: false });
+  const [week, setWeek] = useState<0 | 1>(0);
   const q = token ? `?token=${token}` : '';
   const load = useCallback(async (): Promise<void> => { setD(await (await fetch(`/api/public/me${q}`)).json()); }, [q]);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- 조회 결과 반영
@@ -52,13 +59,15 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   }
   async function submitLeave(e: React.FormEvent): Promise<void> {
     e.preventDefault();
-    const r = await post({ action: 'leave', date: lv.date, shift: lv.shift, kind: lv.kind, note: lv.note || null });
+    const rs = LEAVE_REASONS.find((x) => x.label === lv.reason); if (!rs) return;
+    const r = await post({ action: 'leave', date: lv.date, shift: lv.shift, kind: rs.half && lv.half ? '반차' : rs.kind, note: rs.label });
     setNote(r.message ?? r.error ?? '처리했습니다');
-    if (r.ok) { setLeaveOpen(false); setLv({ date: '', shift: '주간', kind: '연차', note: '' }); await load(); }
+    if (r.ok) { setLeaveOpen(false); setLv({ date: '', shift: '주간', reason: '', half: false }); await load(); }
   }
   async function submitUnavailable(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     const r = await post({ action: 'unavailable', ukind: un.kind, date: un.kind === '날짜' ? un.date : null, weekday: un.kind === '요일' ? un.weekday : null, ushift: un.shift || null, note: un.note || null });
+    setUnOpen(false);
     setNote(r.message ?? r.error ?? '처리했습니다');
     if (r.ok) { setUnOpen(false); setUn({ kind: '날짜', date: '', weekday: 1, shift: '', note: '' }); await load(); }
   }
@@ -66,10 +75,9 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   if (d.error) return <div className="flex flex-col gap-3"><p className="text-ink-2">{d.error}</p><a href="/login?who=worker" className="h-12 inline-flex items-center justify-center rounded-lg bg-brand text-white font-semibold">근무자 로그인</a></div>;
   const gc = groupColor(d.person.grp, d.person.work_type);
   const unreadCount = d.messages.filter((m) => !m.read_at && m.kind !== '요청').length;
-  const todayWork = d.assignments.filter((a) => a.date === d.today);
   const pendingLeaves = d.leaves.filter((l) => l.status === '신청').length;
   const tabs: { k: Tab; label: string; badge?: number }[] = [
-    { k: 'work', label: '내 근무' }, { k: 'requests', label: '요청', badge: d.openRequests.length }, { k: 'attendance', label: '근태', badge: pendingLeaves }, { k: 'inbox', label: '알림', badge: unreadCount },
+    { k: 'work', label: '내 근무' }, { k: 'requests', label: '요청', badge: d.openRequests.length }, { k: 'attendance', label: '휴무·근태', badge: pendingLeaves }, { k: 'inbox', label: '알림', badge: unreadCount },
   ];
   // 근태 달력
   const mon = month ?? d.today.slice(0, 7);
@@ -87,44 +95,102 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const months = [...byMonth.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 12);
   const sh = d.week.shiftHours;
   const leaveBy = new Map(d.leaves.filter((l) => l.status !== '거절').map((l) => [l.date, l]));
+  // 2주 근무표: 조 달력 → 표 배치 → 휴가 신청 → 근태 기록 순으로 덮어쓴다
+  const planBy = new Map((d.schedule ?? []).map((x) => [x.date, x.plan]));
+  const asgBy = new Map<string, Data['assignments']>(); for (const a of d.assignments) asgBy.set(a.date, [...(asgBy.get(a.date) ?? []), a]);
+  const home = d.homeFactory ?? '';
+  const dayView = (date: string): DayView => {
+    const plan = planBy.get(date) ?? null; const as = asgBy.get(date) ?? []; const at = attBy.get(date); const lvx = leaveBy.get(date);
+    const future = date >= d.today;
+    if (at) return { date, mark: at.kind, tone: 'att', att: at.kind, title: at.kind, sub: at.note && at.note !== '체험용 예시' ? at.note : `${at.shift} 근무`, shift: null, canLeave: false };
+    if (lvx) return { date, mark: lvx.status === '승인' ? lvx.kind : '신청 중', tone: lvx.status === '승인' ? 'att' : 'wait', att: lvx.status === '승인' ? lvx.kind : undefined, title: lvx.status === '승인' ? `${lvx.kind} (쉬는 날)` : `${lvx.kind} 신청함`, sub: `${lvx.status === '승인' ? '' : '승인 기다리는 중 · '}${lvx.shift} 근무${lvx.note ? ` · ${lvx.note}` : ''}`, shift: null, canLeave: false };
+    if (as.length) {
+      const a = as[0]; const sh = a.shift as Shift2; const extra = plan === '휴무';
+      const other = home && a.factory !== home;
+      return { date, mark: sh, tone: sh === '주간' ? 'day' : 'night', title: `${a.factory} ${a.post}${extra ? ' · 대체 근무' : other ? ' · 지원' : ''}`, sub: `${SHIFT_HOURS[sh]}${a.product ? ` · ${a.product}` : ''} · ${a.status === '확정' ? '배치 확정' : '배치 예정'}`, shift: sh, canLeave: future };
+    }
+    if (plan === '주간' || plan === '야간') return { date, mark: plan, tone: plan === '주간' ? 'day' : 'night', title: `${home || '소속 공장'} 출근`, sub: `${SHIFT_HOURS[plan]} · 라인 배치 전`, shift: plan, canLeave: future };
+    if (plan === '휴무') return { date, mark: '휴무', tone: 'off', title: '쉬는 날', sub: '', shift: null, canLeave: false };
+    return { date, mark: '—', tone: 'off', title: '근무 예정 없음', sub: '배치되면 알림이 옵니다', shift: null, canLeave: false };
+  };
+  const weekFrom = (d.schedule?.[0]?.date) ?? d.week.from;
+  const weekDays = Array.from({ length: 7 }, (_, i) => dayView(addDays(weekFrom, week * 7 + i)));
+  const todayV = dayView(d.today); const tomorrowV = dayView(addDays(d.today, 1));
+  function startLeave(v?: DayView): void {
+    setLv({ date: v?.date ?? '', shift: v?.shift ?? '주간', reason: '', half: false });
+    setTab('attendance'); setLeaveOpen(true); setNote(null);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 });
+  }
+  const planOn = (date: string): Shift2 | null => { const v = dayView(date); return v.shift; };
+  const markCls = (v: DayView): { className: string; style?: React.CSSProperties } => v.tone === 'att' ? { className: '', style: { color: (ATT[v.att ?? ''] ?? ATT['교육']).ink, background: (ATT[v.att ?? ''] ?? ATT['교육']).bg } } : { className: MARK[v.tone] };
   const shiftMonth = (n: number): void => { const dt = new Date(Date.UTC(y, m - 1 + n, 1)); setMonth(dt.toISOString().slice(0, 7)); };
   return (
     <div className="flex flex-col gap-5 pb-20">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-sm text-ink-3 flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-sm" style={{ background: gc.ink }} />{[d.person.affiliation, gc.label || d.person.grp].filter(Boolean).join(' · ')}</div>
-          <div className="text-2xl font-bold">{d.person.name}님</div>
+      <header className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[24px] font-bold leading-tight truncate">{d.person.name}님</h1>
+          <div className="mt-0.5 text-[14px] text-ink-2 flex items-center gap-1.5"><i className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: gc.ink }} />{[gc.label || d.person.grp, d.person.affiliation, home].filter(Boolean).join(' · ')}</div>
         </div>
-        <div className="text-right">
-          <div className="text-xs text-ink-3">{fmtShort(d.today)}</div>
-          <div className={`inline-flex items-center h-7 px-2 rounded font-semibold text-sm ${d.dayType === '휴무' ? 'bg-chip text-ink-2' : 'bg-brand text-white'}`}>{d.dayType === '교대' ? '근무' : d.dayType}</div>
-        </div>
-      </div>
+        <div className="text-right text-[14px] text-ink-2 shrink-0">{fmtKo(d.today)}</div>
+      </header>
       {note && <div role="status" className="bg-ok-bg text-ok rounded-lg px-4 py-3 font-semibold">{note}</div>}
 
       {tab === 'work' && (
-        <div className="flex flex-col gap-4">
-          <section className="rounded-xl border-2 border-brand p-4">
-            <div className="text-sm text-ink-3">오늘</div>
-            {todayWork.length === 0 ? <div className="text-lg font-semibold mt-0.5">{d.dayType === '휴무' ? '휴무입니다' : '오늘 배치가 아직 없습니다'}</div>
-              : todayWork.map((a, i) => <div key={i} className="mt-0.5"><div className="text-2xl font-bold">{a.factory} {a.post}</div><div className="text-ink-2">{a.shift} {SHIFT_HOURS[a.shift as '주간' | '야간']}{a.product ? ` · ${a.product}` : ''}<span className={`ml-2 text-xs px-1.5 py-0.5 rounded ${a.status === '확정' ? 'bg-ok-bg text-ok' : 'bg-chip text-ink-3'}`}>{a.status === '확정' ? '확정' : '예정'}</span></div></div>)}
+        <div className="flex flex-col gap-5">
+          {d.openRequests.length > 0 && (
+            <button type="button" onClick={() => setTab('requests')} className="text-left rounded-xl bg-wait-bg px-4 py-3 flex items-center gap-3">
+              <span className="flex-1"><span className="block text-[16px] font-bold text-wait">대체 근무 요청 {d.openRequests.length}건</span><span className="block text-[14px] text-ink-2">{fmtShort(d.openRequests[0].date)} {d.openRequests[0].shift} · {d.openRequests[0].factory}</span></span>
+              <span className="h-11 px-4 rounded-lg bg-wait text-white font-semibold inline-flex items-center">답하기</span>
+            </button>
+          )}
+
+          <section aria-labelledby="today-h" className="rounded-2xl bg-white border border-line p-5">
+            <h2 id="today-h" className="text-[14px] text-ink-2">오늘</h2>
+            <div className="mt-1 flex items-center gap-3">
+              <span className={`h-10 px-3 shrink-0 whitespace-nowrap rounded-lg inline-flex items-center text-[17px] font-bold ${markCls(todayV).className}`} style={markCls(todayV).style}>{todayV.mark}</span>
+              <span className="text-[22px] font-bold leading-tight">{todayV.title}</span>
+            </div>
+            {todayV.sub && <p className="mt-2 text-[15px] text-ink-2">{todayV.sub}{todayV.sub.endsWith('라인 배치 전') ? ' (라인은 반장님이 정합니다)' : ''}</p>}
+            <p className="mt-3 pt-3 border-t border-line-2 text-[15px]"><span className="text-ink-2">내일</span> <b>{tomorrowV.mark === '—' ? '근무 예정 없음' : tomorrowV.mark}</b>{tomorrowV.shift ? <span className="text-ink-2"> · {tomorrowV.title}</span> : null}</p>
           </section>
-          <section>
-            <div className="text-sm font-semibold text-ink-2 mb-1">이번 주</div>
-            <div className="text-[15px]">지금까지 {d.week.shifts}교대 · <b>{d.week.hours}시간</b> <span className="text-ink-3">/ 기준 {d.week.max}시간</span></div>
-            <div className="text-[13px] text-ink-3">{fmtShort(d.week.from)}~{fmtShort(d.week.to)} 예정까지 더하면 {d.week.plannedShifts}교대 · {d.week.plannedHours}시간</div>
-            <div className="mt-1.5 h-2 rounded bg-chip overflow-hidden"><div className="h-full rounded" style={{ width: `${Math.min(100, (d.week.hours / d.week.max) * 100)}%`, background: d.week.hours >= d.week.max ? '#c8362b' : '#2b63d9' }} /></div>
+
+          <section aria-labelledby="week-h">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <h2 id="week-h" className="text-[18px] font-bold">근무표</h2>
+              <div role="group" aria-label="주 고르기" className="inline-flex h-10 p-0.5 rounded-lg bg-chip">
+                {(['이번 주', '다음 주'] as const).map((t, i) => <button key={t} type="button" aria-pressed={week === i} onClick={() => setWeek(i as 0 | 1)} className={`px-4 rounded-md text-[15px] ${week === i ? 'bg-white font-semibold text-ink shadow-sm' : 'text-ink-2'}`}>{t}</button>)}
+              </div>
+            </div>
+            <ol className="rounded-2xl bg-white border border-line divide-y divide-line-2 overflow-hidden">
+              {weekDays.map((v) => {
+                const wd = new Date(v.date + 'T00:00:00Z').getUTCDay(); const isToday = v.date === d.today; const past = v.date < d.today; const mc = markCls(v);
+                const body = (
+                  <>
+                    <span className="w-12 shrink-0 text-center">
+                      <span className={`block text-[17px] font-bold ${wd === 0 ? 'text-vac' : wd === 6 ? 'text-brand' : ''}`}>{W[wd]}</span>
+                      <span className="block text-[13px] text-ink-2 tabular-nums">{isToday ? '오늘' : `${+v.date.slice(5, 7)}/${+v.date.slice(8, 10)}`}</span>
+                    </span>
+                    <span className={`w-[64px] h-9 shrink-0 rounded-lg inline-flex items-center justify-center text-[15px] font-bold ${mc.className}`} style={mc.style}>{v.mark}</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[16px] font-semibold truncate">{v.title}</span>
+                      {v.sub && <span className="block text-[13px] text-ink-2 truncate">{v.sub.replace(' · 라인 배치 전', '')}</span>}
+                    </span>
+                    {v.canLeave && <span className="shrink-0 text-[14px] text-ink-3" aria-hidden>쉬기 ›</span>}
+                  </>
+                );
+                return (
+                  <li key={v.date} className={`${isToday ? 'bg-brand-soft/50' : ''} ${past ? 'opacity-60' : ''}`}>
+                    {v.canLeave
+                      ? <button type="button" onClick={() => startLeave(v)} aria-label={`${fmtKo(v.date)} ${v.mark} 휴무 신청`} className="w-full min-h-[64px] px-3 py-2 flex items-center gap-3 text-left active:bg-ground">{body}</button>
+                      : <div className="min-h-[64px] px-3 py-2 flex items-center gap-3">{body}</div>}
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-2 text-[14px] text-ink-2">이번 주 근무 <b className="text-ink tabular-nums">{d.week.hours}시간</b> · 예정까지 {d.week.plannedHours}시간 <span className="text-ink-3">(기준 {d.week.max}시간)</span></p>
           </section>
-          <ul className="divide-y divide-line">
-            {d.assignments.length === 0 && <li className="py-3 text-ink-3">이번 주 배치 없음</li>}
-            {d.assignments.map((a, i) => (
-              <li key={i} className={`py-3 flex items-center gap-3 ${a.date === d.today ? 'font-semibold' : ''}`}>
-                <span className="w-24 shrink-0">{fmtShort(a.date)} {a.shift}</span>
-                <span className="flex-1">{a.factory} {a.post}{a.product && <span className="block text-sm text-ink-3 font-normal">{a.product}</span>}</span>
-                <span className={`text-xs px-2 py-0.5 rounded ${a.status === '확정' ? 'bg-ok-bg text-ok' : 'bg-chip text-ink-3'}`}>{a.status === '확정' ? '확정' : '예정'}</span>
-              </li>
-            ))}
-          </ul>
+
+          <button type="button" onClick={() => startLeave()} className="h-14 rounded-xl bg-brand text-white text-[17px] font-bold">휴무 신청하기</button>
         </div>
       )}
 
@@ -146,22 +212,34 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
 
       {tab === 'attendance' && (
         <div className="flex flex-col gap-4">
-          <button onClick={() => setLeaveOpen((v) => !v)} className="h-12 rounded-xl bg-brand text-white font-semibold">{leaveOpen ? '닫기' : '+ 휴가 신청 (연차 · 반차 · 병가)'}</button>
-          {leaveOpen && (
-            <form onSubmit={submitLeave} className="rounded-xl border border-line p-4 flex flex-col gap-3 bg-white">
-              <label className="flex flex-col gap-1 text-sm text-ink-2">종류
-                <div className="flex gap-2">{LEAVE_KINDS.map((k) => <button type="button" key={k} onClick={() => setLv({ ...lv, kind: k })} className={`h-10 flex-1 rounded-md border text-[15px] font-semibold ${lv.kind === k ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2'}`}>{k}</button>)}</div>
-              </label>
-              <label htmlFor="lv-date" className="flex flex-col gap-1 text-sm text-ink-2">날짜<input id="lv-date" type="date" required value={lv.date} min={d.today} onChange={(e) => setLv({ ...lv, date: e.target.value })} className="h-11 px-3 border border-line rounded-md text-base text-ink" /></label>
-              <label className="flex flex-col gap-1 text-sm text-ink-2">근무
-                <div className="flex gap-2">{(['주간', '야간'] as const).map((s) => <button type="button" key={s} onClick={() => setLv({ ...lv, shift: s })} className={`h-10 flex-1 rounded-md border text-[15px] font-semibold ${lv.shift === s ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2'}`}>{s}</button>)}</div>
-              </label>
-              <label htmlFor="lv-note" className="flex flex-col gap-1 text-sm text-ink-2">사유 (선택)<input id="lv-note" value={lv.note} onChange={(e) => setLv({ ...lv, note: e.target.value })} placeholder="예: 병원 진료" className="h-11 px-3 border border-line rounded-md text-base text-ink" /></label>
-              <button type="submit" disabled={!lv.date} className="h-12 rounded-xl bg-brand text-white font-semibold disabled:opacity-40">신청 보내기</button>
-              <p className="text-xs text-ink-3">담당자가 승인하면 그날 표에 반영되고 알림으로 알려 드립니다.</p>
-            </form>
-          )}
-          <button onClick={() => setUnOpen((v) => !v)} className="h-12 rounded-xl border border-brand text-brand bg-white font-semibold">{unOpen ? '닫기' : '+ 못 나오는 날·요일 미리 알리기'}</button>
+          <section aria-labelledby="leave-h" className="rounded-2xl bg-white border border-line p-5 flex flex-col gap-4">
+            <h2 id="leave-h" className="text-[18px] font-bold">휴무 신청</h2>
+            {!leaveOpen ? (
+              <button type="button" onClick={() => setLeaveOpen(true)} className="h-14 rounded-xl bg-brand text-white text-[17px] font-bold">쉬는 날 신청하기</button>
+            ) : (
+              <form onSubmit={submitLeave} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="lv-date" className="text-[15px] font-semibold">언제 쉬나요?</label>
+                  <input id="lv-date" type="date" required value={lv.date} min={d.today} onChange={(e) => { const v = e.target.value; setLv({ ...lv, date: v, shift: planOn(v) ?? lv.shift }); }} className="h-12 px-3 border border-line rounded-lg text-[17px] text-ink" />
+                  <div role="group" aria-label="근무" className="grid grid-cols-2 gap-2">
+                    {(['주간', '야간'] as const).map((sh) => <button type="button" key={sh} aria-pressed={lv.shift === sh} onClick={() => setLv({ ...lv, shift: sh })} className={`h-11 rounded-lg border text-[16px] font-semibold ${lv.shift === sh ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink-2'}`}>{sh} 근무</button>)}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span id="lv-why" className="text-[15px] font-semibold">무슨 일인가요?</span>
+                  <div role="group" aria-labelledby="lv-why" className="grid grid-cols-2 gap-2">
+                    {LEAVE_REASONS.map((r, i) => <button type="button" key={r.label} aria-pressed={lv.reason === r.label} onClick={() => setLv({ ...lv, reason: r.label, half: r.half ? lv.half : false })} className={`h-12 rounded-lg border text-[16px] font-semibold ${i === LEAVE_REASONS.length - 1 && LEAVE_REASONS.length % 2 ? 'col-span-2' : ''} ${lv.reason === r.label ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink'}`}>{r.label === '경조사' ? '경조사 (결혼·장례)' : r.label}</button>)}
+                  </div>
+                  {LEAVE_REASONS.find((r) => r.label === lv.reason)?.half && (
+                    <label className="mt-1 h-11 inline-flex items-center gap-2 text-[16px]"><input type="checkbox" checked={lv.half} onChange={(e) => setLv({ ...lv, half: e.target.checked })} className="w-5 h-5 accent-brand" />반나절만 쉬어요</label>
+                  )}
+                </div>
+                <button type="submit" disabled={!lv.date || !lv.reason} className="h-14 rounded-xl bg-brand text-white text-[17px] font-bold disabled:opacity-40">신청 보내기</button>
+                <p className="text-[14px] text-ink-2">근무 하루 전까지 신청해 주세요. 팀장·반장님께도 먼저 말씀해 주세요. 경조사는 근태 점수에서 빠집니다.</p>
+              </form>
+            )}
+          </section>
+          <button onClick={() => setUnOpen((v) => !v)} className="h-12 rounded-xl border border-line text-ink bg-white font-semibold">{unOpen ? '닫기' : '대체 근무가 어려운 날·요일 미리 알리기'}</button>
           {unOpen && (
             <form onSubmit={submitUnavailable} className="rounded-xl border border-line p-4 flex flex-col gap-3 bg-white">
               <label className="flex flex-col gap-1 text-sm text-ink-2">종류
@@ -175,7 +253,9 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
               <label className="flex flex-col gap-1 text-sm text-ink-2">근무
                 <div className="flex gap-2">{([['', '주·야 모두'], ['주간', '주간만'], ['야간', '야간만']] as const).map(([v, t]) => <button type="button" key={v} onClick={() => setUn({ ...un, shift: v })} className={`h-10 flex-1 rounded-md border text-[15px] font-semibold ${un.shift === v ? 'border-brand bg-brand-soft text-brand' : 'border-line'}`}>{t}</button>)}</div>
               </label>
-              <label htmlFor="un-note" className="flex flex-col gap-1 text-sm text-ink-2">사유 (선택)<input id="un-note" value={un.note} onChange={(e) => setUn({ ...un, note: e.target.value })} placeholder="예: 매주 수요일 야간 학원" className="h-11 px-3 rounded-md border border-line text-[15px]" /></label>
+              <div className="flex flex-col gap-1 text-sm text-ink-2"><span>사유</span>
+                <div className="grid grid-cols-2 gap-2">{['병원', '학원·교육', '가족 일', '기타'].map((t) => <button type="button" key={t} aria-pressed={un.note === t} onClick={() => setUn({ ...un, note: t })} className={`h-10 rounded-md border text-[15px] font-semibold ${un.note === t ? 'border-brand bg-brand-soft text-brand' : 'border-line text-ink'}`}>{t}</button>)}</div>
+              </div>
               <button type="submit" disabled={un.kind === '날짜' && !un.date} className="h-12 rounded-xl bg-brand text-white font-semibold disabled:opacity-40">알리기</button>
               <p className="text-xs text-ink-3">담당자가 승인하면 다음 달 근무표를 짤 때 그 날·요일은 빼 줍니다. 이미 짜 둔 표는 바뀌지 않으니 그건 휴가 신청으로 해 주세요.</p>
             </form>
@@ -190,7 +270,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
           {d.leaves.length > 0 && (
             <ul className="divide-y divide-line rounded-xl border border-line bg-white">
               {d.leaves.map((l) => (
-                <li key={l.id} className="px-3 py-2.5 flex items-center gap-2 text-[15px]"><span className="w-24 shrink-0">{fmtShort(l.date)} {l.shift}</span><Chip kind={l.kind} /><span className={`ml-auto text-sm font-semibold ${l.status === '승인' ? 'text-ok' : l.status === '거절' ? 'text-vac' : 'text-wait'}`}>{l.status}</span>{l.reply && <span className="basis-full text-xs text-ink-3">답: {l.reply}</span>}</li>
+                <li key={l.id} className="px-3 py-2.5 flex items-center gap-2 text-[15px]"><span className="w-32 shrink-0 whitespace-nowrap">{fmtShort(l.date)} {l.shift}</span><Chip kind={l.kind} /><span className={`ml-auto text-sm font-semibold ${l.status === '승인' ? 'text-ok' : l.status === '거절' ? 'text-vac' : 'text-wait'}`}>{l.status}</span>{l.note && <span className="text-[13px] text-ink-2 truncate">{l.note}</span>}{l.reply && <span className="basis-full text-xs text-ink-3">답: {l.reply}</span>}</li>
               ))}
             </ul>
           )}
@@ -240,7 +320,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
           )}
           {recentAtt.length === 0 ? <p className="text-ink-3 text-sm text-center">최근 두 달 근태 기록이 없습니다.</p> : (
             <ul className="divide-y divide-line">
-              {recentAtt.map((a, i) => <li key={i} className="py-2.5 flex items-center gap-3"><span className="w-24 shrink-0 text-[15px]">{fmtShort(a.date)} {a.shift}</span><Chip kind={a.kind} />{a.note && <span className="text-sm text-ink-3">{a.note}</span>}</li>)}
+              {recentAtt.map((a, i) => <li key={i} className="py-2.5 flex items-center gap-3"><span className="w-32 shrink-0 whitespace-nowrap text-[15px]">{fmtShort(a.date)} {a.shift}</span><Chip kind={a.kind} />{a.note && <span className="text-sm text-ink-3">{a.note}</span>}</li>)}
             </ul>
           )}
           <p className="text-xs text-ink-3">기록이 다르면 담당자에게 말씀해 주세요. 월 근태표는 이 기록으로 만듭니다.</p>

@@ -138,3 +138,49 @@ describe('근태 점수로 인력 배치 우선순위', () => {
     expect(r.unplaced).toEqual([]);
   });
 });
+
+describe('성별 업무와 임시 인원 나누기', () => {
+  it('남자는 해 본 적 없는 품질검사(기계) 라인에 자동으로 넣지 않는다. 여자·성별 모름은 넣는다', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 2 }, { date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 2 }], {}, d);
+    const b = getBoard(date, '주간', 1, d);
+    const r = generateDay(b.id, 'fill', d);
+    const after = getBoard(date, '주간', 1, d);
+    const onMachine = after.assignments.filter((a) => a.post_id === 5 || a.post_id === 7).map((a) => a.name);
+    expect(onMachine).not.toContain('사고정'); // 주간고정 남자
+    expect(onMachine).toContain('아임시'); // 성별 모름
+    expect(r.vacant.reduce((t, v) => t + v.missing, 0)).toBe(1);
+  });
+  it('남자도 그 라인 숙련도를 정해 두면 넣는다', () => {
+    const d = db(); const date = aDay();
+    importMonth([{ date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 4 }], {}, d);
+    setSkill(7, 7, '가능', d);
+    const b = getBoard(date, '주간', 1, d);
+    generateDay(b.id, 'fill', d);
+    expect(getBoard(date, '주간', 1, d).assignments.filter((a) => a.post_id === 7).map((a) => a.name)).toContain('사고정');
+  });
+  it('임시 인원이 한 라인에 몰리면 교대 인원과 맞바꿔 나눈다', () => {
+    const d = db(); const date = aDay();
+    d.prepare("INSERT INTO people (id, name, grp, work_type, unit, gender, home_factory_id) VALUES (10,'차A','A','교대','교대반','F',1),(11,'카A','A','교대','교대반','F',1),(12,'타임시','미정','임시','임시',null,1),(13,'파임시','미정','임시','임시',null,1)").run();
+    importMonth([{ date, shift: '주간', factory: 1, line: '05', product: '1KG', name: '', need: 3 }, { date, shift: '주간', factory: 1, line: '07', product: '옹기', name: '', need: 3 }], {}, d);
+    const b = getBoard(date, '주간', 1, d);
+    generateDay(b.id, 'fill', d);
+    const after = getBoard(date, '주간', 1, d);
+    const temps = (pid: number) => after.assignments.filter((a) => a.post_id === pid && a.work_type === '임시').length;
+    expect(temps(5) + temps(7)).toBe(2);
+    expect(Math.abs(temps(5) - temps(7))).toBeLessThan(2);
+    expect(after.assignments.some((a) => a.reason?.includes('임시 인원 나눔'))).toBe(true);
+    expect(after.assignments.filter((a) => a.post_id === 5).map((a) => a.name)).toContain('가A'); // 05 경험자는 그대로
+  });
+});
+
+describe('대체 후보에도 성별 업무 규칙', () => {
+  it('품질검사 라인 후보에서 해 본 적 없는 남자는 빠지고, 지원 라인에는 남녀 모두 나온다', async () => {
+    const { rankCandidates } = await import('../src/lib/engine');
+    const people = [{ id: 1, name: '여', grp: '임시', work_type: '임시' as const, active: 1, gender: 'F' }, { id: 2, name: '남', grp: '임시', work_type: '임시' as const, active: 1, gender: 'M' }];
+    const base = { date: '2026-11-10', shift: '주간' as const, product: null, people, experience: [], assignedThatDay: new Set<number>(), recentSubs: new Map(), requireExperience: false, womenPosts: new Set([5]) };
+    expect(rankCandidates({ ...base, postId: 5 }).map((c) => c.name)).toEqual(['여']);
+    expect(rankCandidates({ ...base, postId: 6 }).map((c) => c.name).sort()).toEqual(['남', '여']);
+    expect(rankCandidates({ ...base, postId: 5, experience: [{ personId: 2, postId: 5, product: null, count: 1 }] }).map((c) => c.name).sort()).toEqual(['남', '여']);
+  });
+});

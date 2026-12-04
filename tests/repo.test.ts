@@ -491,3 +491,53 @@ describe('라인 숙련도 (사람 × 라인)', () => {
     expect(personSkills(2, db).find((r) => r.post_id === 36)?.level).toBeNull();
   });
 });
+
+describe('근무자 화면: 경조사 휴무와 2주 근무표', () => {
+  it('경조사로 신청해 승인하면 자리를 비우고 근태에 경조사로 남는다', () => {
+    const db = memDb();
+    db.prepare("INSERT INTO boards (id, date, shift, factory_id, status) VALUES (3,'2026-10-14','주간',2,'확정')").run();
+    db.prepare("INSERT INTO assignments (board_id, post_id, person_id, source) VALUES (3,36,2,'이력')").run();
+    const r = requestLeave(1, '2026-10-21', '주간', '경조사', '경조사', db);
+    expect(r.ok).toBe(true);
+    getBoard('2026-10-21', '주간', 2, db);
+    expect(decideLeave(r.id!, true, null, '팀장', db).sent).toBe(1);
+    const b = getBoard('2026-10-21', '주간', 2, db);
+    expect(b.assignments.some((a) => a.person_id === 1)).toBe(false);
+    expect(b.attendance.map((a) => a.kind)).toEqual(['경조사']);
+  });
+  it('2주 근무표는 월요일부터 14일이고, 교대조 달력(2공장)을 따른다', () => {
+    const db = memDb();
+    const d = myWork(ensureToken(2, db), db)!; // 김순자 C조, 2공장
+    expect(d.schedule).toHaveLength(14);
+    expect(new Date(d.schedule[0].date + 'T00:00:00Z').getUTCDay()).toBe(1);
+    for (const s of d.schedule) {
+      const g = groupsOn(s.date, '2공장');
+      expect(s.plan).toBe(g.day === 'C' ? '주간' : g.night === 'C' ? '야간' : '휴무');
+    }
+    expect(d.homeFactory).toBe('2공장');
+  });
+  it('1공장 PE 사람은 출근 공장이 「1공장 PE」로 나온다', () => {
+    const db = memDb();
+    db.prepare("INSERT INTO factories (id, code, name, sort) VALUES (1,'F1','1공장 PET',1)").run();
+    db.prepare("INSERT INTO people (id, name, grp, work_type, unit, gender, home_factory_id) VALUES (9,'이영희','A','교대','PE 협력사','F',1)").run();
+    expect(myWork(ensureToken(9, db), db)!.homeFactory).toBe('1공장 PE');
+  });
+  it('예전 파일의 휴가 신청 표도 경조사를 받도록 바뀌고 기록은 그대로다', async () => {
+    const os = await import('node:os'); const fs = await import('node:fs'); const path = await import('node:path');
+    const Database = (await import('better-sqlite3')).default;
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lb-')), 'old.db');
+    const old = new Database(file);
+    old.exec(`CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id), date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')),
+  kind TEXT NOT NULL CHECK (kind IN ('연차','반차','병가')), note TEXT, status TEXT NOT NULL DEFAULT '신청' CHECK (status IN ('신청','승인','거절')),
+  reply TEXT, decided_by TEXT, created_at TEXT DEFAULT (datetime('now','localtime')), decided_at TEXT);
+INSERT INTO people (id, name) VALUES (1,'박현주');
+INSERT INTO leave_requests (person_id, date, shift, kind) VALUES (1,'2026-10-01','주간','연차');`);
+    old.close();
+    const db = openDb(file);
+    expect(db.prepare('SELECT kind FROM leave_requests').all()).toEqual([{ kind: '연차' }]);
+    expect(requestLeave(1, '2026-10-21', '주간', '경조사', null, db).ok).toBe(true);
+    db.close();
+  });
+});

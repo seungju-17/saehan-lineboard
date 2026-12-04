@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS idx_att_person ON attendance(person_id, date);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS leave_requests (
   id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id), date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')),
-  kind TEXT NOT NULL CHECK (kind IN ('연차','반차','병가')), note TEXT, status TEXT NOT NULL DEFAULT '신청' CHECK (status IN ('신청','승인','거절')),
+  kind TEXT NOT NULL CHECK (kind IN ('연차','반차','병가','경조사')), note TEXT, status TEXT NOT NULL DEFAULT '신청' CHECK (status IN ('신청','승인','거절')),
   reply TEXT, decided_by TEXT, created_at TEXT DEFAULT (datetime('now','localtime')), decided_at TEXT);
 CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('팀장','담당자','반장')), factory_id INTEGER, password_hash TEXT NOT NULL, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS skills (person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, post_id INTEGER NOT NULL REFERENCES posts(id), level TEXT NOT NULL CHECK (level IN ('불가','가능','숙련')), PRIMARY KEY (person_id, post_id));
@@ -75,6 +75,9 @@ export function openDb(file: string): DB {
   // 직원 명단(직원 신상 관리)에서 가져오는 칸: 근무부서·직무코드·입사일
   const pcols = (d.prepare('PRAGMA table_info(people)').all() as { name: string }[]).map((c) => c.name);
   for (const col of ['dept', 'job_code', 'hired_on']) if (!pcols.includes(col)) d.exec(`ALTER TABLE people ADD COLUMN ${col} TEXT`);
+  // 휴가 신청에 경조사 추가
+  const lvSql = (d.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='leave_requests'").get() as { sql: string } | undefined)?.sql;
+  if (lvSql && !lvSql.includes("'경조사'")) d.exec(`ALTER TABLE leave_requests RENAME TO leave_requests_old; ${lvSql.replace("CHECK (kind IN ('연차','반차','병가'))", "CHECK (kind IN ('연차','반차','병가','경조사'))").replace(/CREATE TABLE (IF NOT EXISTS )?"?leave_requests"?/, 'CREATE TABLE leave_requests')}; INSERT INTO leave_requests SELECT * FROM leave_requests_old; DROP TABLE leave_requests_old;`);
   const acols = (d.prepare('PRAGMA table_info(assignments)').all() as { name: string }[]).map((c) => c.name);
   if (!acols.includes('reason')) d.exec('ALTER TABLE assignments ADD COLUMN reason TEXT'); // 자동 배치 이유
   // messages.kind 제약에 '근태'가 없는 옛 파일은 표를 다시 만든다

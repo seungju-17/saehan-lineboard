@@ -1,6 +1,6 @@
 import type { DB } from './db';
 import { getDb } from './db';
-import { aggregateExperience, rankForSlot, type Person, type SlotCounters } from './engine';
+import { aggregateExperience, rankForSlot, spreadTemps, womenOk, type Person, type SlotCounters, type SpreadLine } from './engine';
 import { addDays, groupsOn, todaySeoul, weekRange, type Shift } from './shift';
 import { attendanceScores } from './stats';
 import { approvedUnavailable, getSettings, isUnavailable, isVacantPost, isWeekend, needFor, people, type UnavailRow } from './repo';
@@ -37,7 +37,7 @@ function context(factoryId: number, month: string, db: DB): Ctx {
   const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   const today = todaySeoul();
   const { score } = attendanceScores(today < monthEnd ? today : monthEnd, undefined, db);
-  return { score, settings: getSettings(db), people: people(db).map((p) => ({ id: p.id, name: p.name, grp: p.grp, work_type: p.work_type as Person['work_type'], active: p.active, role: p.role, team: p.team, hired_on: p.hired_on ?? null })), rules: approvedUnavailable(db), skills, experience: aggregateExperience(hist), fixedPref };
+  return { score, settings: getSettings(db), people: people(db).map((p) => ({ id: p.id, name: p.name, grp: p.grp, work_type: p.work_type as Person['work_type'], active: p.active, role: p.role, team: p.team, hired_on: p.hired_on ?? null, gender: p.gender })), rules: approvedUnavailable(db), skills, experience: aggregateExperience(hist), fixedPref };
 }
 
 /** 이번 달 사람별 누적(형평용): 지금까지 짠 표 기준 */
@@ -141,7 +141,7 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
     if (missing <= 0) continue;
     if (waiting.has(po.id)) { skippedWaiting++; continue; }
     const ranked = rankForSlot({ postId: po.id, product: po.product, pool: pool.filter((p) => !used.has(p.id)), experience: c.experience, skills: c.skills, counters: cnt,
-      isNight: b.shift === '야간', isWeekend: isWeekend(b.date), fairNight: c.settings.fair_night === 1, fairWeekend: c.settings.fair_weekend === 1, fixedPreference: c.fixedPref.get(po.id) });
+      isNight: b.shift === '야간', isWeekend: isWeekend(b.date), fairNight: c.settings.fair_night === 1, fairWeekend: c.settings.fair_weekend === 1, fixedPreference: c.fixedPref.get(po.id), womenOnly: po.kind === 'machine' });
     // 직책 자리는 그 자리를 맡아 본 사람 → 없으면 같은 역할(OP·반장)인 출근자. 기계 라인은 임시 인원을 교대 인원 뒤에
     const roleOk = (pid: number): boolean => { const r = c.people.find((p) => p.id === pid)?.role ?? ''; return po.kind === 'op' ? r === 'OP' : po.kind === 'leader' ? r === '반장' : false; };
     const held = ranked.filter((r) => (c.fixedPref.get(po.id)?.get(r.personId) ?? 0) > 0);
@@ -155,6 +155,16 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
     }
     if (missing > 0) vacant.push({ code: po.code, missing });
   }
+  // 임시(일용직) 인원이 한 라인에 몰리지 않게 교대 인원과 맞바꿔 나눈다 (자동으로 넣은 사람끼리만)
+  const machineIds = new Set(posts.filter((po) => po.kind === 'machine' && !po.fixed && (needs.get(po.id) ?? 0) > 0).map((po) => po.id));
+  const placed = db.prepare('SELECT post_id, person_id, source FROM assignments WHERE board_id=?').all(boardId) as { post_id: number; person_id: number; source: string }[];
+  const byId = new Map(c.people.map((p) => [p.id, p]));
+  const lines: SpreadLine[] = [...machineIds].map((postId) => ({ postId, members: placed.filter((a) => a.post_id === postId).map((a) => ({ personId: a.person_id, temp: byId.get(a.person_id)?.work_type === '임시', movable: a.source === '자동' })) }));
+  const expCount = new Map<string, number>(); for (const e of c.experience) expCount.set(`${e.personId}|${e.postId}`, (expCount.get(`${e.personId}|${e.postId}`) ?? 0) + e.count);
+  const expOn = (pid: number, postId: number): number => expCount.get(`${pid}|${postId}`) ?? 0;
+  const canStand = (pid: number, postId: number): boolean => { const lv = c.skills.get(pid)?.get(postId); const p = byId.get(pid); return lv !== '불가' && !!p && womenOk(p, lv, expOn(pid, postId)); };
+  const moveTo = db.prepare("UPDATE assignments SET post_id=?, reason=COALESCE(reason,'') || ' · 임시 인원 나눔' WHERE board_id=? AND person_id=? AND post_id=?");
+  for (const s of spreadTemps(lines, canStand, expOn)) { moveTo.run(s.to, boardId, s.temp, s.from); moveTo.run(s.from, boardId, s.regular, s.to); }
   // 라인이 다 찼는데 남은 이 공장 근무조 인원은 표에 넣지 않고 「자리 없는 출근자」로 알린다.
   // (「기타」에는 생산 계획에 기타 인원을 적어 둔 만큼만 위에서 채운다.) 담당자가 라인을 더 돌리거나 직접 넣어 정한다.
   const unplaced = pool.filter((p) => !used.has(p.id) && p.work_type === '교대' && p.grp === onDutyOf(p) && home.get(p.id) === b.factory_id).map((p) => `${p.name} ${c.score(p.id)}점`);
