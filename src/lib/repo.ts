@@ -19,6 +19,8 @@ export type Board = {
   attendance: AttendanceRow[];
   requests: RequestRow[];
   suggestions: Record<number, { id: number; name: string; affiliation: string | null; hint: string }[]>;
+  /** 팀장이 이 공장으로 나눠 보낸 그날 인원. decided=false면 아직 안 나눠서 소속 공장 출근자를 쓴다. */
+  crew: { decided: boolean; members: { id: number; name: string; grp: string; work_type: string; gender: string | null; placed: boolean }[] };
 };
 
 const token = (): string => crypto.randomBytes(12).toString('hex');
@@ -137,8 +139,16 @@ export function getBoard(date: string, shift: Shift, factoryId: number, db: DB =
   return {
     id, date, shift, factory_id: factoryId, status: b.status, confirmed_at: b.confirmed_at, copied_from: b.copied_from, note: b.note, return_note: b.return_note,
     posts: ps.map((p) => ({ ...p, product: bp.get(p.id)?.product ?? null, vacant: bp.get(p.id)?.vacant ?? 0, stopped: bp.get(p.id)?.stopped ?? 0, need: bp.get(p.id)?.need ?? null })),
-    assignments, requests, attendance, suggestions: suggestionsFor(date, shift, factoryId, ps, assignments, db),
+    assignments, requests, attendance, suggestions: suggestionsFor(date, shift, factoryId, ps, assignments, db), crew: crewOfBoard(date, shift, factoryId, assignments, db),
   };
+}
+function crewOfBoard(date: string, shift: Shift, factoryId: number, assignments: Assignment[], db: DB): Board['crew'] {
+  const decided = !!db.prepare('SELECT 1 FROM crew WHERE date=? AND shift=? LIMIT 1').get(date, shift);
+  if (!decided) return { decided, members: [] };
+  const placed = new Set(assignments.map((a) => a.person_id));
+  const out = new Set((db.prepare("SELECT person_id FROM attendance WHERE date=? AND shift=? AND kind IN ('결근','연차','병가','경조사')").all(date, shift) as { person_id: number }[]).map((r) => r.person_id));
+  const rows = db.prepare('SELECT p.id, p.name, p.grp, p.work_type, p.gender FROM crew c JOIN people p ON p.id=c.person_id WHERE c.date=? AND c.shift=? AND c.factory_id=? ORDER BY p.work_type, p.grp, p.name').all(date, shift, factoryId) as { id: number; name: string; grp: string; work_type: string; gender: string | null }[];
+  return { decided, members: rows.filter((r) => !out.has(r.id)).map((r) => ({ ...r, placed: placed.has(r.id) })) };
 }
 
 function requestsFor(where: string, db: DB): RequestRow[] {
@@ -462,20 +472,24 @@ export function isUnavailable(rules: UnavailRow[] | undefined, date: string, shi
 }
 
 /** 월 보기: 날짜 × 교대마다 표 상태·인원·빈 자리·자동 배치 수. 표가 없으면 status '없음'. */
-export type MonthCell = { date: string; shift: Shift; status: '없음' | '초안' | '확정'; planned: boolean; workers: number; vacant: number; auto: number };
+export type MonthCell = { date: string; shift: Shift; status: '없음' | '초안' | '확정'; planned: boolean; workers: number; vacant: number; auto: number; crew: number | null };
+/** crew: 팀장이 이 공장으로 나눈 인원(결근 빼기 전). 아직 안 나눴으면 null. */
 export function monthView(month: string, factoryId: number, db: DB = getDb()): MonthCell[] {
   const y = +month.slice(0, 4), m = +month.slice(5, 7); const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const out: MonthCell[] = [];
+  const crewN = new Map<string, number>(); const split = new Set<string>();
+  for (const r of db.prepare('SELECT date, shift, factory_id, COUNT(*) n FROM crew WHERE date LIKE ? GROUP BY date, shift, factory_id').all(`${month}-%`) as { date: string; shift: Shift; factory_id: number; n: number }[]) { split.add(`${r.date}|${r.shift}`); if (r.factory_id === factoryId) crewN.set(`${r.date}|${r.shift}`, r.n); }
   for (let d = 1; d <= days; d++) for (const shift of ['주간', '야간'] as Shift[]) {
     const date = `${month}-${String(d).padStart(2, '0')}`;
     const b = boardRow(date, shift, factoryId, db);
-    if (!b) { out.push({ date, shift, status: '없음', planned: false, workers: 0, vacant: 0, auto: 0 }); continue; }
+    const k = `${date}|${shift}`; const crew = split.has(k) ? crewN.get(k) ?? 0 : null;
+    if (!b) { out.push({ date, shift, status: '없음', planned: false, workers: 0, vacant: 0, auto: 0, crew }); continue; }
     const full = getBoard(date, shift, factoryId, db);
     const byPost = new Map<number, number>(); const seen = new Set<number>(); let auto = 0;
     for (const a of full.assignments) { byPost.set(a.post_id, (byPost.get(a.post_id) ?? 0) + 1); seen.add(a.person_id); if (a.source === '자동') auto++; }
     const vacant = full.posts.filter((p) => isVacantPost(p, byPost.get(p.id) ?? 0)).length;
     const planned = full.posts.some((p) => p.product || (p.need ?? 0) > 0);
-    out.push({ date, shift, status: b.status === '확정' ? '확정' : '초안', planned, workers: seen.size, vacant, auto });
+    out.push({ date, shift, status: b.status === '확정' ? '확정' : '초안', planned, workers: seen.size, vacant, auto, crew });
   }
   return out;
 }
@@ -747,7 +761,9 @@ export function myWork(tok: string, db: DB = getDb()) {
     if (p.work_type === '주간고정') { const wd = new Date(date + 'T00:00:00Z').getUTCDay(); return wd === 0 || wd === 6 ? '휴무' : '주간'; }
     return null; // 임시 인원은 조 달력이 없다
   };
-  const schedule = Array.from({ length: 15 }, (_, i) => { const date = addDays(today, i); return { date, plan: planOf(date) }; });
+  // 팀장이 공장별로 나눈 날은 그 공장(다른 공장 지원이면 그 공장)으로 보여 준다
+  const crewOn = new Map((db.prepare('SELECT date, shift, factory_id FROM crew WHERE person_id=? AND date BETWEEN ? AND ? AND factory_id>0').all(p.id, today, addDays(today, 14)) as { date: string; shift: Shift; factory_id: number }[]).map((r) => [r.date, r]));
+  const schedule = Array.from({ length: 15 }, (_, i) => { const date = addDays(today, i); const c = crewOn.get(date); return { date, plan: c ? c.shift : planOf(date), factory: c ? facs.get(c.factory_id) ?? null : null }; });
   const facName = p.home_factory_id ? facs.get(p.home_factory_id) ?? '' : '';
   const homeFactory = team === 'PE' ? facName.replace(/\s*PET$/, '') + ' PE' : facName;
   const g = groupsOn(today, team);

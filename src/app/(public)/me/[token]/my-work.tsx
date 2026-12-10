@@ -16,7 +16,7 @@ type Data = {
   leaves: { id: number; date: string; shift: string; kind: string; note: string | null; status: string; reply: string | null }[];
   unavailable?: { id: number; kind: '날짜' | '요일'; date: string | null; weekday: number | null; shift: string | null; note: string | null; status: string; reply: string | null }[];
   workDays: { date: string; shift: string; factory: string; post: string }[];
-  schedule?: { date: string; plan: '주간' | '야간' | '휴무' | null }[];
+  schedule?: { date: string; plan: '주간' | '야간' | '휴무' | null; factory?: string | null }[];
   homeFactory?: string;
   error?: string;
 };
@@ -139,6 +139,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
   const leaveBy = new Map(d.leaves.filter((l) => l.status !== '거절').map((l) => [l.date, l]));
   // 2주 근무표: 조 달력 → 표 배치 → 휴가 신청 → 근태 기록 순으로 덮어쓴다
   const planBy = new Map((d.schedule ?? []).map((x) => [x.date, x.plan]));
+  const crewFacBy = new Map((d.schedule ?? []).map((x) => [x.date, x.factory ?? null]));
   const asgBy = new Map<string, Data['assignments']>(); for (const a of d.assignments) asgBy.set(a.date, [...(asgBy.get(a.date) ?? []), a]);
   const home = trFactory(lang, d.homeFactory ?? '');
   const md = (date: string): string => mdL(lang, date);
@@ -164,7 +165,7 @@ export function MyWork({ token }: { token?: string }): React.ReactElement {
       const a = as[0]; const s = a.shift as Shift2;
       return { ...base, mark: t(s), tone: s === '주간' ? 'day' : 'night', big: t(`${s} 근무`), place: `${trFactory(lang, a.factory)} ${a.post}`, note: plan === '휴무' ? t('대체 근무') : d.homeFactory && a.factory !== d.homeFactory ? t('다른 공장 지원') : '', product: a.product, shift: s, canLeave: future };
     }
-    if (plan === '주간' || plan === '야간') return { ...base, mark: t(plan), tone: plan === '주간' ? 'day' : 'night', big: t(`${plan} 근무`), place: home || t('소속 공장'), note: '', lineTbd: true, shift: plan, canLeave: future };
+    if (plan === '주간' || plan === '야간') { const cf = crewFacBy.get(date); const other = !!cf && !!d.homeFactory && !d.homeFactory.startsWith(cf); return { ...base, mark: t(plan), tone: plan === '주간' ? 'day' : 'night', big: t(`${plan} 근무`), place: cf ? trFactory(lang, cf) : home || t('소속 공장'), note: other ? t('다른 공장 지원') : '', lineTbd: true, shift: plan, canLeave: future }; }
     if (plan === '휴무') return { ...base, mark: t('휴무'), tone: 'off', big: t('쉬는 날'), place: '', note: noAsk(date) };
     return { ...base, mark: '—', tone: 'off', big: t('근무 없음'), place: '', note: t('배치되면 알림이 와요') };
   };

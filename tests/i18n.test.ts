@@ -37,7 +37,7 @@ describe('번역 사전', () => {
     const msgs = new Set([...src.matchAll(/(?:message|error): '([^']*[가-힣][^']*)'/g)].map((m) => m[1]));
     // 관리자·협력 업체 화면에만 가는 답
     const admin = new Set(['아이디나 비밀번호가 맞지 않습니다', '로그인이 필요합니다', '신청을 찾을 수 없습니다', '이미 처리된 신청입니다', '거절했습니다', '거절했습니다.',
-      '올릴 줄이 없습니다', '가져올 사람이 없습니다', '아이디는 teamlead · staff · lead1 · lead2 중 하나입니다', '라인을 찾을 수 없습니다', '링크가 올바르지 않습니다']);
+      '올릴 줄이 없습니다', '가져올 사람이 없습니다', '아이디는 teamlead · staff · lead1 · lead2 중 하나입니다', '라인을 찾을 수 없습니다', '링크가 올바르지 않습니다', '팀장·담당자만 할 수 있습니다']);
     const left = [...msgs].filter((m) => !admin.has(m) && trServer('en', m) === m);
     expect(left).toEqual([]);
   });

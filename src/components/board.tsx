@@ -94,7 +94,7 @@ export function Board(): React.ReactElement {
     for (const p of board?.posts ?? []) { const g = p.zone || '라인'; const last = out[out.length - 1]; if (last && last.name === g) last.posts.push(p); else out.push({ name: g, posts: [p] }); }
     return out;
   }, [board]);
-  // 확정은 「월 근무표」 화면에서 달 단위로 한다. 여기서는 상태만 보여 준다.
+  // 확정은 반장이 그날 이 화면에서 한다(「확정 · 알림」).
   const session = useSession();
   const role = session?.kind === 'admin' ? session.role : undefined;
   const myFactory = session?.kind === 'admin' ? session.factory_id : null;
@@ -130,6 +130,12 @@ export function Board(): React.ReactElement {
     setFlash(r.filled === 0 ? (r.vacant.length ? `채울 출근자가 없습니다.${v}${w}${u}` : `채울 빈 자리가 없습니다.${w || ' 제품이나 필요 인원을 먼저 적어 주세요.'}${u}`) : `${r.filled}명을 자동 배치했습니다.${v}${w}${u}`);
   }
 
+  /** 반장: 이 날 배치 확정 · 근무자 알림 */
+  async function confirmDay(): Promise<void> {
+    if (!(await ask(`${fmtKo(date)} ${shift} ${factory}공장 배치를 확정하고, 선 사람 ${total}명에게 라인을 알립니다.`, { ok: '확정 · 알림' }))) return;
+    const d = await act({ action: 'confirm' });
+    if (d) setFlash(`확정했습니다. 알림 ${(d as BoardT & { notified: number }).notified}건을 보냈습니다.`);
+  }
   /** 요청을 보낸 뒤: 누구에게 갔는지 띄우고, 그 자리 말풍선을 열어 한 명씩 취소할 수 있게 한다. */
   function afterSend(p: PostT, d: BoardT, prefix = ''): void {
     const r = d as BoardT & SendResult;
@@ -144,8 +150,18 @@ export function Board(): React.ReactElement {
     let request = VACATING_KINDS.includes(kind);
     if (request) {
       const need = needFor(p, count), left = count - 1;
+      // 팀장이 보낸 사람 중 아직 라인에 안 선 사람이 있으면 쉬는 조에 요청하기 전에 그 안에서 먼저 채운다
+      const idle = board?.crew.decided ? board.crew.members.filter((m) => !m.placed && m.id !== personId) : [];
       if (left >= need && need > 0) request = await ask(`${name} ${kind}. 남은 ${left}명으로 필요 인원 ${need}명이 찹니다. 그래도 요청을 보낼까요?`, { ok: '요청 보내기', cancel: '기록만' });
-      else if (!(await ask(`${name} ${kind} 처리하고 후보 3명에게 요청을 보냅니다.`))) return;
+      else if (idle.length > 0) {
+        if (await ask(`${name} ${kind}. 받은 인원 중 아직 라인에 안 선 사람이 ${idle.length}명 있습니다. 그중에서 ${p.code}에 넣을까요?`, { ok: '받은 인원에서 넣기', cancel: '쉬는 조에 요청' })) {
+          const d = await act({ action: 'attend', postId: p.id, personId, kind, request: false });
+          if (!d) return;
+          setFlash(`${name} ${kind} 표시했습니다. ${p.code}에 넣을 사람을 고르세요`);
+          setQuery(''); setPop({ kind: 'add', postId: p.id });
+          return;
+        }
+      } else if (!(await ask(`${name} ${kind} 처리하고 후보 3명에게 요청을 보냅니다.`))) return;
     }
     if (OPTIONAL_KINDS.includes(kind)) request = await ask(`${name} ${kind}로 표시합니다. 대체 요청도 보낼까요?`, { ok: '요청 보내기', cancel: '기록만' });
     const d = await act({ action: 'attend', postId: p.id, personId, kind, request });
@@ -193,11 +209,12 @@ export function Board(): React.ReactElement {
             { href: `/api/board/export?${q}`, label: '엑셀 파일', sub: '이 표를 .xlsx로 내려받기' },
           ]} />
           <button onClick={requestAll} disabled={busy || vacantCount === 0} title="필요 인원보다 적은 라인마다 후보에게 대체 요청을 보냅니다" className="h-11 px-4 rounded-md border border-brand/30 bg-white text-[15px] font-semibold text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-40">빈 자리 요청 보내기{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>
-          {!locked && <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '그날 출근하는 사람(근무조·주간고정·임시) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
+          {!locked && board && board.status !== '확정' && total > 0 && <button onClick={confirmDay} disabled={busy} title="이 날 배치를 확정하고 근무자에게 어느 라인인지 알림을 보냅니다. 확정 뒤 바꾸면 그 사람에게 변경 알림이 갑니다." className="h-11 px-4 rounded-md bg-ok text-white text-[15px] font-semibold hover:brightness-95 disabled:opacity-40">확정 · 알림</button>}
+          {!locked && <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '팀장님이 이 공장으로 보낸 그날 인원(안 나눴으면 소속 공장 출근자) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
         </div>
       </div>
 
-      {locked && session && <div role="note" className="-mt-1 rounded-lg border border-line bg-white px-4 py-2.5 text-[14px] text-ink-2"><b className="text-ink">보기 전용</b><span className="ml-2">라인 배치와 확정은 {factory}공장 반장님이 합니다. 결근 기록과 대체 요청은 여기서도 할 수 있습니다.{CAN.manage(role) ? <> 부서별 인원은 <Link href="/staffing" className="text-brand underline">인원 과부족</Link>에서 맞춥니다.</> : null}</span></div>}
+      {locked && session && <div role="note" className="-mt-1 rounded-lg border border-line bg-white px-4 py-2.5 text-[14px] text-ink-2"><b className="text-ink">보기 전용</b><span className="ml-2">라인 배치와 확정은 {factory}공장 반장님이 합니다. 결근 기록과 대체 요청은 여기서도 할 수 있습니다.{CAN.manage(role) ? <> 공장별 인원은 <Link href="/staffing" className="text-brand underline">인원 과부족</Link>에서 나눕니다.</> : null}</span></div>}
       {/* 표 + 오른쪽 요약 */}
       <div className="grid gap-5 items-start lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="bg-white border border-line rounded-xl overflow-visible min-w-0">
@@ -311,9 +328,14 @@ export function Board(): React.ReactElement {
                                 <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="후보를 누르면 요청 · 이름을 쳐서 Enter면 바로 넣기" aria-label="이름 검색" autoComplete="off" spellCheck={false}
                                   onKeyDown={async (e) => { if (e.key === 'Enter' && query.trim()) { setPop(null); const d = await act({ action: 'add', postId: p.id, name: query.trim() }); if (d && !(d.assignments.some((a) => a.post_id === p.id && a.name === query.trim().replace(/\s+/g, '')))) setFlash('추가하지 못했습니다'); } }}
                                   className="mx-2 mt-2 mb-1 h-9 px-2.5 border border-line rounded-md w-[calc(100%-16px)] text-sm focus:border-brand" />
-                                {(board!.suggestions[p.id] ?? []).filter((s) => !query || s.name.includes(query.replace(/\s+/g, ''))).slice(0, 8).map((s) => (
+                                {board!.crew.decided && board!.crew.members.filter((m) => !m.placed && (!query || m.name.includes(query.replace(/\s+/g, '')))).slice(0, 8).map((m) => (
+                                  <PopBtn key={`c${m.id}`} onClick={async () => { setPop(null); const d = await act({ action: 'add', postId: p.id, personId: m.id }); if (d) setFlash(`${m.name}님을 ${p.code}에 넣었습니다`); }}>
+                                    <span className="flex items-center w-full"><span className="font-medium">{m.name}</span><span className="ml-2 text-xs text-ink-3">받은 인원 · 아직 라인 없음</span><span className="ml-auto pl-4 text-xs text-ok font-semibold">바로 넣기</span></span>
+                                  </PopBtn>
+                                ))}
+                                {(board!.suggestions[p.id] ?? []).filter((s) => !(board!.crew.decided && board!.crew.members.some((m) => m.id === s.id && !m.placed))).filter((s) => !query || s.name.includes(query.replace(/\s+/g, ''))).slice(0, 8).map((s) => (
                                   <PopBtn key={s.id} onClick={async () => { setPop(null); const d = await act({ action: 'send', postId: p.id, personId: s.id }); if (d) afterSend(p, d); }}>
-                                    <span className="font-medium">{s.name}</span><span className="ml-2 text-xs text-ink-3">{s.affiliation} · {s.hint}</span><span className="ml-auto text-xs text-brand">요청 보내기</span>
+                                    <span className="flex items-center w-full"><span className="font-medium">{s.name}</span><span className="ml-2 text-xs text-ink-3">{s.affiliation} · {s.hint}</span><span className="ml-auto pl-4 text-xs text-brand">요청 보내기</span></span>
                                   </PopBtn>
                                 ))}
                                 {query.trim() && (
@@ -349,7 +371,7 @@ export function Board(): React.ReactElement {
         {board && board.assignments.length === 0 && board.posts.every((p) => !p.product) && (
           <div className="px-5 py-4 border-t border-line-2 bg-wait-bg/40 text-[14px]">
             <span className="font-semibold text-ink">받은 근무표가 없는 날입니다.</span>
-            <span className="ml-2 text-ink-2">{CAN.manage(role) ? <><Link href="/month" className="text-brand underline">월 근무표</Link>에 생산 계획을 올리면 {factory}공장 반장님이 라인 배치를 짭니다.</> : <><Link href="/month" className="text-brand underline">월 근무표</Link>에서 「이 달 라인 배치 짜기」를 누르면 채워집니다. 급하면 라인의 「+」로 직접 넣을 수도 있습니다.</>}</span>
+            <span className="ml-2 text-ink-2">{CAN.manage(role) ? <><Link href="/month" className="text-brand underline">월 근무표</Link>에 생산 계획을 올리고 공장별 인원을 나누면 {factory}공장 반장님이 라인 배치를 짭니다.</> : <>위의 「이 날 자동 배치」를 누르면 팀장님이 보낸 인원으로 채워집니다. 라인의 「+」로 직접 넣을 수도 있습니다.</>}</span>
           </div>
         )}
         {board?.copied_from && board.status === '초안' && board.assignments.every((a) => a.source === '복사') && (
@@ -364,6 +386,24 @@ export function Board(): React.ReactElement {
 }
 
 /** 오른쪽 요약: 오늘 대체 요청 현황·근태·근무조. */
+/** 팀장이 이 공장으로 보낸 그날 인원. 반장은 이 사람들로 라인을 짠다. 아직 라인에 안 선 사람을 보여 준다. */
+function CrewBox({ crew, factory }: { crew: BoardT['crew']; factory: number }): React.ReactElement {
+  const idle = crew.members.filter((m) => !m.placed);
+  return (
+    <section className="bg-white border border-line rounded-xl">
+      <h2 className="px-4 pt-3.5 pb-1 text-[15px] font-semibold">받은 인원{crew.decided && <span className="ml-1.5 font-normal text-ink-2">{crew.members.length}명 · 라인에 {crew.members.length - idle.length}명</span>}</h2>
+      {!crew.decided
+        ? <p className="px-4 pb-3.5 text-[14px] text-ink-2 break-keep">팀장님이 아직 이 교대 인원을 공장별로 나누지 않았습니다. 자동 배치는 {factory}공장 소속 출근자로 짭니다.</p>
+        : <>
+            <p className="px-4 pb-2 text-[13px] text-ink-3 break-keep">팀장님이 {factory}공장으로 보낸 사람입니다. 「이 날 자동 배치」는 이 사람들만 씁니다.</p>
+            {idle.length > 0
+              ? <div className="px-4 pb-3.5"><div className="text-[13px] text-ink-2 mb-1">아직 라인에 안 선 사람 {idle.length}명</div><div className="flex flex-wrap gap-1.5">{idle.map((m) => <span key={m.id} className="inline-flex items-center h-7 px-2 rounded text-[13px] font-semibold" style={{ background: groupColor(m.grp, m.work_type).bg, color: groupColor(m.grp, m.work_type).ink }}>{m.name}</span>)}</div></div>
+              : <p className="px-4 pb-3.5 text-[14px] text-ok font-semibold">받은 사람이 모두 라인에 섰습니다.</p>}
+          </>}
+    </section>
+  );
+}
+
 function Rail({ board, date, shift, factory, onCancel }: { board: BoardT | null; date: string; shift: Shift; factory: number; onCancel?: (r: RequestRow) => void }): React.ReactElement {
   // 팀마다 교대 달력이 하루씩 다르다: 1공장 표는 PET 달력, 2공장은 2공장 달력. 1공장 PE는 따로 한 줄 보인다.
   const team = factoryTeam(factory);
@@ -374,6 +414,7 @@ function Rail({ board, date, shift, factory, onCancel }: { board: BoardT | null;
   const att = board?.attendance ?? [];
   return (
     <aside className="flex flex-col gap-5 lg:sticky lg:top-6">
+      {board && <CrewBox crew={board.crew} factory={factory} />}
       <section className="bg-white border border-line rounded-xl">
         <h2 className="px-4 pt-3.5 pb-2 text-[15px] font-semibold">대체 요청</h2>
         {reqs.length === 0 ? <p className="px-4 pb-4 text-[14px] text-ink-2">이름을 누르고 「결근 처리」를 하면 후보 3명에게 요청이 나가고 여기에 답이 쌓입니다.</p> : (

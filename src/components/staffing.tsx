@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { StaffCell, StaffWeek } from '@/lib/staffing';
+import type { CrewPerson, CrewView } from '@/lib/crew';
 import type { VendorGender, VendorRequest } from '@/lib/outsource';
 import { addDays, todaySeoul, type Shift } from '@/lib/shift';
 import { useSession } from '@/lib/use-session';
@@ -36,6 +37,8 @@ export function Staffing(): React.ReactElement {
     const j = await r.json() as { ok?: boolean; message?: string; error?: string };
     setFlash({ ok: r.ok, text: j.message ?? j.error ?? '' }); await load(); return r.ok;
   }
+  const [splitting, setSplitting] = useState(false);
+  async function splitWeek(): Promise<void> { if (!w) return; setSplitting(true); await post({ action: 'split', from: w.from, to: w.to, mode: 'fill' }); setSplitting(false); }
   const cells = w?.cells ?? [];
   const byKey = new Map(cells.map((c) => [keyOf(c), c]));
   const cur = sel ? byKey.get(sel) ?? null : null;
@@ -54,7 +57,7 @@ export function Staffing(): React.ReactElement {
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h1 className="text-[26px] font-bold tracking-tight leading-none">인원 과부족</h1>
-          <p className="mt-1.5 text-sm text-ink-2 break-keep">공장별로 주간·야간 인원이 모자라는지 남는지 봅니다. 모자라면 아웃소싱 업체에 요청하고, 라인 배치는 반장님이 「오늘 배치」에서 합니다.</p>
+          <p className="mt-1.5 text-sm text-ink-2 break-keep">그날 출근하는 사람을 1공장·2공장에 나눕니다. 모자라면 남는 공장에서 데려오거나 아웃소싱 업체에 요청합니다. 받은 사람을 어느 라인에 세울지는 그날 각 공장 반장님이 「오늘 배치」에서 정합니다.</p>
         </div>
         <div className="flex items-center gap-2 ml-auto">
           <span className="inline-flex items-center h-10 rounded-md border border-line bg-white">
@@ -63,6 +66,7 @@ export function Staffing(): React.ReactElement {
             <button aria-label="다음 주" onClick={() => { setDate(addDays(w?.from ?? date, 7)); setSel(null); }} className="h-10 w-10 text-ink-3 hover:text-ink">›</button>
           </span>
           <button onClick={() => { setDate(today); setSel(null); }} className="h-10 px-3 rounded-md border border-line bg-white text-[14px] text-ink-2 hover:border-ink-3">이번 주</button>
+          {canEdit && w && <button type="button" disabled={splitting} onClick={splitWeek} title="출근하는 사람을 소속 공장으로 보내고, 모자라는 공장에는 남는 공장 사람을 옮깁니다. 직접 옮긴 사람은 그대로 둡니다." className="h-10 px-4 rounded-md bg-brand text-white text-[14px] font-semibold hover:bg-brand-2 disabled:opacity-50">{splitting ? '나누는 중…' : '이 주 공장별 인원 나누기'}</button>}
         </div>
       </div>
 
@@ -151,13 +155,16 @@ function Detail({ c, today, fname, reqs, vendors, canEdit, post, onClose }: { c:
         {!c.planned && <p className="text-[14px] text-ink-2 break-keep">이날은 생산 계획이 없어 필요 인원을 모릅니다. 월 근무표에서 생산 계획을 올리면 계산됩니다.</p>}
         <dl className="grid grid-cols-[8rem_1fr] gap-y-1.5 text-[14px]">
           {c.planned && row('필요', <>{c.need.total}명 <span className="text-ink-3">(품질검사 여 {c.need.women} · 그 밖 {c.need.any})</span></>)}
-          {row('출근', <>{c.have.total}명 <span className="text-ink-3">(여 {c.have.women} · 남 {c.have.men}{c.have.unknown ? ` · 성별 모름 ${c.have.unknown}` : ''}{c.have.temps ? ` · 그중 임시 ${c.have.temps}` : ''})</span></>)}
+          {row(c.split ? '이 공장 인원' : '출근', <>{c.have.total}명 <span className="text-ink-3">(여 {c.have.women} · 남 {c.have.men}{c.have.unknown ? ` · 성별 모름 ${c.have.unknown}` : ''}{c.have.temps ? ` · 그중 임시 ${c.have.temps}` : ''})</span></>)}
           {c.have.extra > 0 && row('업체 확정분', <>{c.have.extra}명 더함 <span className="text-ink-3">(표에 아직 안 넣은 인원)</span></>)}
           {row('휴가·결근', `${c.out}명 빠짐`)}
           {c.planned && row(shortOf(c) ? '부족' : '남음', shortOf(c) ? <b className="text-vac">{shortOf(c)}명 (여 {c.short.women} · 남녀 무관 {c.short.any})</b> : `${c.spare.total}명`)}
           {row('쉬는 조', <>{c.offCrew}명 <span className="text-ink-3">· 대체 근무 요청 대상</span></>)}
         </dl>
-        {c.supportFrom && <p className="rounded-lg bg-brand-soft text-brand px-3 py-2 text-[14px] break-keep">같은 교대에 {other} 인원이 남습니다. {c.supportFrom.count}명은 {other}에서 지원받을 수 있습니다.</p>}
+        {c.supportFrom && <div className="rounded-lg bg-brand-soft text-brand px-3 py-2 text-[14px] break-keep flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span>같은 교대에 {other} 인원이 남습니다. {c.supportFrom.count}명은 {other}에서 데려올 수 있습니다.</span>
+          {canEdit && c.date >= today && <button type="button" disabled={busy} onClick={async () => { setBusy(true); await post({ action: 'take', date: c.date, shift: c.shift, fromFactory: c.supportFrom!.factoryId, factoryId: c.factoryId, count: c.supportFrom!.count }); setBusy(false); }} className="h-10 px-3 rounded-md bg-brand text-white text-[14px] font-semibold disabled:opacity-50">{other}에서 {c.supportFrom.count}명 데려오기</button>}
+        </div>}
         {c.planned && shortOf(c) === 0 && c.spare.total > 0 && <p className="text-[14px] text-ink-2 break-keep">남는 {c.spare.total}명은 다른 공장 지원이나 휴무로 돌릴 수 있습니다. 누구를 쉬게 할지는 표의 「자리 없는 출근자」(근태 점수 순)를 보고 정합니다.</p>}
         <Link href={`/today?date=${c.date}&shift=${c.shift}&factory=${c.factoryId}`} className="self-start h-10 px-3 inline-flex items-center rounded-md border border-line text-[14px] hover:border-ink-3">이날 표 열기 ›</Link>
       </div>
@@ -188,7 +195,43 @@ function Detail({ c, today, fname, reqs, vendors, canEdit, post, onClose }: { c:
           </div>
         ) : <p className="text-[14px] text-ink-3">업체 요청은 팀장·담당자가 합니다.</p>}
       </div>
+      <CrewList c={c} fname={fname} canEdit={canEdit && c.date >= today} post={post} />
     </section>
+  );
+}
+
+/** 이 교대에 이 공장으로 가는 사람. 팀장은 한 명씩 다른 공장으로 옮기거나 이 교대에서 뺄 수 있다. */
+function CrewList({ c, fname, canEdit, post }: { c: StaffCell; fname: (id: number) => string; canEdit: boolean; post: (b: Record<string, unknown>) => Promise<boolean> }): React.ReactElement {
+  const [v, setV] = useState<CrewView | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  // 위 숫자가 바뀌면(옮기기·데려오기·나누기 뒤) 다시 읽는다
+  useEffect(() => { let live = true; void fetch(`/api/staffing?crew=${c.date}&shift=${c.shift}`).then((r) => r.json()).then((d: CrewView) => { if (live) setV(d); }); return () => { live = false; }; }, [c]);
+  const f = v?.factories.find((x) => x.id === c.factoryId);
+  const others = (v?.factories ?? []).filter((x) => x.id !== c.factoryId);
+  const move = async (p: CrewPerson, to: number | null): Promise<void> => { setBusy(p.id); await post({ action: 'move', date: c.date, shift: c.shift, personId: p.id, factoryId: to }); setBusy(null); };
+  const tag = (p: CrewPerson): string => [p.kind === '조' ? `${p.grp}조` : p.kind, p.gender === 'F' ? '여' : p.gender === 'M' ? '남' : '', p.role && !['미정', '사원'].includes(p.role) ? p.role : '', p.home && p.home !== c.factoryId ? `${fname(p.home).replace(/\s*PET$/, '')} 소속` : ''].filter(Boolean).join(' · ');
+  const away = (v?.factories ?? []).filter((x) => x.id !== c.factoryId).flatMap((x) => x.people.filter((p) => p.home === c.factoryId).map((p) => ({ p, to: x.name })));
+  return (
+    <div className="lg:col-span-2 border-t border-line-2 pt-4 flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h3 className="text-[15px] font-bold">이 교대 {fname(c.factoryId)} 인원 {f ? `${f.people.length}명` : ''}</h3>
+        <span className="text-[13px] text-ink-2">{v && !v.decided ? '아직 나누지 않아 소속 공장 출근자로 보여 줍니다. 한 명을 옮기면 이 교대가 나눠집니다.' : '반장님은 이 사람들로 그날 라인을 짭니다.'}</span>
+      </div>
+      {!v ? <p className="text-[14px] text-ink-3">불러오는 중…</p> : (
+        <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+          {(f?.people ?? []).map((p) => (
+            <li key={p.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[14px]">
+              <span className="min-w-0 flex-1"><b className="font-semibold">{p.name}</b> <span className="text-[12px] text-ink-3">{tag(p)}</span>{p.source === '수동' && <span className="ml-1 text-[12px] text-brand">직접 옮김</span>}</span>
+              {canEdit && others.map((o) => <button key={o.id} type="button" disabled={busy === p.id} onClick={() => move(p, o.id)} className="h-9 px-2.5 shrink-0 rounded-md border border-line text-[13px] text-ink-2 hover:border-ink-3 hover:text-ink disabled:opacity-50">{o.name.replace(/\s*PET$/, '')}으로</button>)}
+              {canEdit && <button type="button" disabled={busy === p.id} onClick={() => move(p, null)} title="이 교대에서 뺍니다(휴무·다른 일)" className="h-9 px-2 shrink-0 rounded-md text-[13px] text-ink-3 hover:text-vac disabled:opacity-50">빼기</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {away.length > 0 && <p className="text-[13px] text-ink-2 break-keep">다른 공장 지원: {away.map((x) => `${x.p.name}(${x.to.replace(/\s*PET$/, '')})`).join(', ')}</p>}
+      {(v?.out.length ?? 0) > 0 && <p className="text-[13px] text-ink-3 break-keep">빠짐: {v!.out.filter((p) => p.home === c.factoryId).map((p) => `${p.name} ${p.out}`).join(', ') || '없음'}</p>}
+      {canEdit && (v?.rest.length ?? 0) > 0 && <p className="text-[13px] text-ink-3 break-keep">이 교대에서 뺀 사람: {v!.rest.map((p) => p.name).join(', ')} <button type="button" onClick={() => move(v!.rest[0], c.factoryId)} className="ml-1 underline">{v!.rest[0].name} 다시 넣기</button></p>}
+    </div>
   );
 }
 

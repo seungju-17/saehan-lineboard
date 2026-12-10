@@ -8,7 +8,8 @@ import { importMonth, type MonthRow } from '../src/lib/month-import';
 import { importRoster, type RosterRow } from '../src/lib/roster-import';
 import { generateDay, generateMonth } from '../src/lib/planner';
 import { staffingWeek } from '../src/lib/staffing';
-import { cancelVendorRequest, createVendorRequest, updateVendor, vendorAnswer, vendorView, type VendorGender } from '../src/lib/outsource';
+import { vendorAnswer, vendorView } from '../src/lib/outsource';
+import { crewView, staffingAction, type StaffingBody } from '../src/lib/staffing-actions';
 
 /** 체험판의 지금 역할. 로그인 안 했으면 담당자로 본다(/api/session과 같게). */
 function demoRole(): { role: Role; factory_id: number | null } {
@@ -138,13 +139,14 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
     }
     if (path === '/api/posts') { if (method === 'GET') return json(hardLines()); return setHard(Number(body.id), !!body.hard) ? json({ ok: true }) : json({ error: '라인을 찾을 수 없습니다' }, 404); }
     if (path === '/api/staffing') {
-      if (method === 'GET') return json(staffingWeek(u.searchParams.get('date') ?? todaySeoul()));
+      if (method === 'GET') {
+        const crew = u.searchParams.get('crew');
+        if (crew) return json(crewView(crew, u.searchParams.get('shift') as Shift));
+        return json(staffingWeek(u.searchParams.get('date') ?? todaySeoul()));
+      }
+      if (!CAN.manage(demoRole().role)) return json({ error: '팀장·담당자만 할 수 있습니다' }, 403);
       let who = '관리자'; try { const r = localStorage.getItem('lb_role'); if (r) who = (JSON.parse(r) as { name: string }).name; } catch { /* 저장소 없음 */ }
-      let r: { ok: boolean; message: string };
-      if (body.action === 'request') r = createVendorRequest({ vendorId: Number(body.vendorId), date: String(body.date), shift: body.shift as Shift, factoryId: Number(body.factoryId), gender: body.gender as VendorGender, count: Number(body.count), note: (body.note as string | null) ?? null, by: who });
-      else if (body.action === 'cancel') r = cancelVendorRequest(Number(body.id));
-      else if (body.action === 'vendor') r = updateVendor(Number(body.id), { name: body.name as string | undefined, contact: (body.contact as string | null | undefined) });
-      else return json({ error: 'action' }, 400);
+      const r = staffingAction(body as unknown as StaffingBody, who);
       return json(r, r.ok ? 200 : 409);
     }
     if (path === '/api/public/vendor') {

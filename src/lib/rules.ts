@@ -75,4 +75,4 @@ export const CAN = {
 /** 오늘 배치 화면에서 반장만 할 수 있는 동작(라인에 누구를 세우는지 바꾸는 것). 나머지(결근 기록·대체 요청)는 관리자도 된다. */
 export const PLACE_ACTIONS = new Set(['product', 'add', 'remove', 'need', 'stop', 'note', 'propose', 'return', 'autofill', 'generate_day', 'confirm', 'unconfirm']);
 /** 권한이 없을 때 돌려줄 말 */
-export function placeDenied(factory: number): string { return `라인 배치는 ${factory}공장 반장님만 바꿀 수 있습니다. 관리자는 인원 과부족 화면에서 부서별 인원을 맞춰 주세요.`; }
+export function placeDenied(factory: number): string { return `라인 배치는 ${factory}공장 반장님만 바꿀 수 있습니다. 관리자는 인원 과부족 화면에서 공장별 인원을 나눠 주세요.`; }

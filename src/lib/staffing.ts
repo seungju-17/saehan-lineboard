@@ -5,9 +5,9 @@ import { boardNeeds } from './planner';
 import { listVendors, vendorRequests, type Vendor, type VendorRequest } from './outsource';
 
 /** 인원 과부족 (주 단위, 공장까지).
- *  관리자(차장)는 공장(부서)별로 인원이 모자라는지 남는지만 본다. 라인에 누구를 세울지는 반장이 오늘 배치에서 정한다.
+ *  관리자(팀장)는 그날 출근하는 사람을 공장별로 나누고(crew.ts), 공장마다 모자라는지 남는지 본다. 라인에 누구를 세울지는 반장이 그날 「오늘 배치」에서 정한다.
  *  필요 인원: 그날 표의 생산 계획(라인별 필요 인원 + 직책). 표가 없으면 「계획 없음」.
- *  가용 인원: 이 공장 소속 출근 조(교대)와 주간고정(평일 주간) − 휴가·결근·불가일 − 다른 공장 표에 간 사람 + 이 표에 들어온 다른 공장·임시 인원 + 확정된 아웃소싱(표에 아직 안 넣은 만큼).
+ *  가용 인원: 팀장이 나눴으면 이 공장으로 나눈 사람 − 결근·휴가. 안 나눴으면 이 공장 소속 출근 조(교대)와 주간고정(평일 주간) − 휴가·결근·불가일 − 다른 공장 표에 간 사람 + 이 표에 들어온 다른 공장·임시 인원 + 확정된 아웃소싱(표에 아직 안 넣은 만큼).
  *  성별: 기계 라인(품질검사)은 여자 업무라 여자 또는 성별 모름으로만 채운다. 나머지(지원·운반·직책)는 누구나.
  *  부족이면 아웃소싱 요청(주야·남녀), 남으면 다른 공장 지원이나 휴무를 정한다. */
 export type StaffCell = {
@@ -20,6 +20,8 @@ export type StaffCell = {
   vendor: { requested: { women: number; any: number }; confirmed: number };
   toRequest: { women: number; any: number };
   supportFrom: { factoryId: number; count: number } | null;
+  /** 팀장이 이 교대 인원을 공장별로 나눴는지(나누기 전에는 소속 공장 출근자로 센다) */
+  split: boolean;
 };
 export type StaffWeek = { from: string; to: string; today: string; days: string[]; factories: { id: number; name: string }[]; cells: StaffCell[]; vendors: Vendor[]; requests: VendorRequest[] };
 
@@ -61,6 +63,11 @@ export function staffingWeek(date: string = todaySeoul(), db: DB = getDb(), toda
   const placedAt = new Map<string, number>(); // date|shift|person -> factory
   for (const a of asg) { const b = boardKey.get(a.board_id)!; placedAt.set(`${b.date}|${b.shift}|${a.person_id}`, b.factory_id); }
 
+  // 팀장이 나눈 공장별 인원(날짜|교대 → 사람 → 공장, 0은 이 교대에서 뺀 사람)
+  const crewBy = new Map<string, Map<number, number>>();
+  for (const r of db.prepare('SELECT date, shift, person_id, factory_id FROM crew WHERE date BETWEEN ? AND ?').all(from, to) as { date: string; shift: Shift; person_id: number; factory_id: number }[]) {
+    const k = `${r.date}|${r.shift}`; if (!crewBy.has(k)) crewBy.set(k, new Map()); crewBy.get(k)!.set(r.person_id, r.factory_id);
+  }
   const cells: StaffCell[] = [];
   for (const d of days) for (const shift of ['주간', '야간'] as Shift[]) for (const f of factories) {
     const weekend = isWeekend(d);
@@ -71,20 +78,22 @@ export function staffingWeek(date: string = todaySeoul(), db: DB = getDb(), toda
       const g = groupsOn(d, p.team); return p.grp === (shift === '주간' ? g.day : g.night);
     };
     const isOut = (pid: number): boolean => outKey.has(`${d}|${shift}|${pid}`) || isUnavailable(rules.get(pid), d, shift);
-    const crew = ppl.filter(onDuty);
+    const rows = crewBy.get(`${d}|${shift}`);
+    const crew = rows ? ppl.filter((p) => rows.get(p.id) === f.id) : ppl.filter(onDuty);
+    const counted = new Set<number>();
     let out = 0;
     const have = { women: 0, men: 0, unknown: 0, total: 0, temps: 0, extra: 0 };
     const add = (g: string | null | undefined): void => { if (g === 'M') have.men++; else if (g === 'F') have.women++; else have.unknown++; };
     for (const p of crew) {
       if (isOut(p.id)) { out++; continue; }
-      const at = placedAt.get(`${d}|${shift}|${p.id}`);
-      if (at !== undefined && at !== f.id) continue; // 다른 공장 지원 중
-      add(p.gender);
+      if (!rows) { const at = placedAt.get(`${d}|${shift}|${p.id}`); if (at !== undefined && at !== f.id) continue; } // 다른 공장 지원 중
+      if (p.work_type === '임시') have.temps++;
+      add(p.gender); counted.add(p.id);
     }
     const bid = boardOf.get(`${d}|${shift}|${f.id}`);
     for (const pid of bid ? onBoard.get(bid) ?? [] : []) {
       const p = byId.get(pid); if (!p) continue;
-      if (p.home_factory_id === f.id && onDuty(p)) continue; // 위에서 셌다
+      if (counted.has(pid) || (!rows && p.home_factory_id === f.id && onDuty(p))) continue; // 위에서 셌다
       if (p.work_type === '임시') have.temps++;
       add(p.gender);
     }
@@ -119,7 +128,7 @@ export function staffingWeek(date: string = todaySeoul(), db: DB = getDb(), toda
       short: al.short, spare: { ...al.spare, total: planned ? al.spare.women + al.spare.men + al.spare.unknown : 0 },
       vendor: { requested, confirmed: confTotal },
       toRequest: { women: Math.max(0, al.short.women - requested.women), any: Math.max(0, al.short.any - requested.any) },
-      supportFrom: null,
+      supportFrom: null, split: !!rows,
     });
   }
   // 다른 공장 지원 제안: 같은 날 같은 교대에 다른 공장이 남으면, 남녀를 맞춰 보낼 수 있는 만큼

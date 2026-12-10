@@ -63,6 +63,10 @@ CREATE TABLE IF NOT EXISTS vendor_requests (
   confirmed INTEGER, status TEXT NOT NULL DEFAULT '요청' CHECK (status IN ('요청','확정','취소')), note TEXT, reply TEXT, created_by TEXT,
   created_at TEXT DEFAULT (datetime('now','localtime')), answered_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_vreq_date ON vendor_requests(date, shift, factory_id);
+CREATE TABLE IF NOT EXISTS crew (
+  date TEXT NOT NULL, shift TEXT NOT NULL CHECK (shift IN ('주간','야간')), person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  factory_id INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '자동' CHECK (source IN ('자동','수동')), PRIMARY KEY (date, shift, person_id));
+CREATE INDEX IF NOT EXISTS idx_crew_factory ON crew(date, shift, factory_id);
 `;
 
 export type DB = Database.Database;

@@ -6,8 +6,8 @@ import { attendanceScores } from './stats';
 import { approvedUnavailable, getSettings, isUnavailable, isVacantPost, isWeekend, needFor, people, type UnavailRow } from './repo';
 import { typicalHeadcount } from './engine';
 
-/** 월 근무표 짜기.
- *  그날 출근하는 사람(근무조 교대 인원 → 주간고정(주간만) → 임시) 중에서 라인마다 필요 인원만큼 고른다. 쉬는 조는 쓰지 않는다(그건 대체 요청의 몫).
+/** 라인 배치 짜기 (반장, 그날그날. 한 달 함수는 옛 방식·시험용으로 남겨 둔다).
+ *  팀장이 공장별 인원을 나눴으면 이 공장에 온 사람만, 안 나눴으면 그날 출근하는 사람(근무조 교대 인원 → 주간고정(주간만) → 임시) 중에서 라인마다 필요 인원만큼 고른다. 쉬는 조는 쓰지 않는다(그건 대체 요청의 몫).
  *  절대 조건: 라인 불가, 그날 휴가·결근, 승인된 불가일, 이미 그날 다른 자리, 주 최대 시간, 연속 근무 일수.
  *  점수: 직책은 늘 맡던 사람, 라인 숙련·경험, 같은 제품 경험, 이번 달 야간·주말·배치 횟수가 많으면 감점(형평).
  *  근태 점수: 직책을 채운 뒤 출근 조 인원이 남은 라인 자리보다 많으면(비수기·설비 정지·계획 축소), 근태 점수 높은 사람부터 라인에 넣는다. 같은 점수면 입사일 빠른 사람.
@@ -116,7 +116,12 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
   };
   // 출근자 풀: 근무조 교대 인원 → 주간고정(주간) → 임시. 이 공장 소속을 먼저.
   const home = new Map((db.prepare('SELECT id, home_factory_id FROM people').all() as { id: number; home_factory_id: number | null }[]).map((r) => [r.id, r.home_factory_id]));
-  const tier = (p: Person): number => (p.work_type === '교대' && p.grp === onDutyOf(p) ? 0 : p.work_type === '주간고정' && b.shift === '주간' ? 1 : p.work_type === '임시' ? 2 : 9) + (home.get(p.id) === b.factory_id ? 0 : 0.5);
+  // 팀장이 공장별 인원을 나눴으면(crew) 이 공장에 온 사람만 쓴다. 안 나눈 날은 예전처럼 출근하는 사람 전체(소속 공장 먼저).
+  const crewAll = db.prepare('SELECT person_id, factory_id FROM crew WHERE date=? AND shift=?').all(b.date, b.shift) as { person_id: number; factory_id: number }[];
+  const crew = crewAll.length ? new Set(crewAll.filter((r) => r.factory_id === b.factory_id).map((r) => r.person_id)) : null;
+  const tier = (p: Person): number => crew
+    ? (crew.has(p.id) ? (p.work_type === '임시' ? 2 : p.work_type === '주간고정' ? 1 : 0) : 9)
+    : (p.work_type === '교대' && p.grp === onDutyOf(p) ? 0 : p.work_type === '주간고정' && b.shift === '주간' ? 1 : p.work_type === '임시' ? 2 : 9) + (home.get(p.id) === b.factory_id ? 0 : 0.5);
   const pool = c.people.filter((p) => tier(p) < 9 && can(p)).sort((a, z) => tier(a) - tier(z));
   const { posts, needs } = boardNeeds(boardId, db);
   const cnt = counters(month, b.factory_id, db);
@@ -180,7 +185,7 @@ export function generateDay(boardId: number, mode: 'fill' | 'redo', db: DB = get
   for (const s of spreadTemps(lines, canStand, expOn)) { moveTo.run(s.to, boardId, s.temp, s.from); moveTo.run(s.from, boardId, s.regular, s.to); }
   // 라인이 다 찼는데 남은 이 공장 근무조 인원은 표에 넣지 않고 「자리 없는 출근자」로 알린다.
   // (「기타」에는 생산 계획에 기타 인원을 적어 둔 만큼만 위에서 채운다.) 담당자가 라인을 더 돌리거나 직접 넣어 정한다.
-  const unplaced = pool.filter((p) => !used.has(p.id) && p.work_type === '교대' && p.grp === onDutyOf(p) && home.get(p.id) === b.factory_id).map((p) => `${p.name} ${c.score(p.id)}점`);
+  const unplaced = pool.filter((p) => !used.has(p.id) && (crew ? crew.has(p.id) : p.work_type === '교대' && p.grp === onDutyOf(p) && home.get(p.id) === b.factory_id)).map((p) => `${p.name} ${c.score(p.id)}점`);
   db.prepare("INSERT INTO logs (board_id, action, detail) VALUES (?, '자동배치', ?)").run(boardId, `${filled}명, 못 채움 ${vacant.length}자리, 자리 없는 출근자 ${unplaced.length}명`);
   return { filled, vacant, unplaced, skippedWaiting, noPlan: false };
 }
