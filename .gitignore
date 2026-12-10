@@ -54,3 +54,6 @@ demo/dist/demo.db
 .taste-skill/deck3/*.jpg
 .taste-skill/deck3/*.pdf
 .taste-skill/deck3/package*.json
+
+# Vitest 캐시
+.vitest/
