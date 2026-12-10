@@ -31,6 +31,7 @@ export function Board(): React.ReactElement {
   const [hideIdle, setHideIdle] = useState<boolean>(() => { try { return localStorage.getItem('lb_hide_idle') !== '0'; } catch { return true; } });
   const toggleIdle = (): void => { setHideIdle((v) => { try { localStorage.setItem('lb_hide_idle', v ? '0' : '1'); } catch { /* 저장 못 해도 동작 */ } return !v; }); };
   const popRef = useRef<HTMLDivElement>(null);
+  const factoryFromUrl = useRef(false); // 처음 연 주소에 공장이 있었는지(링크로 들어온 경우 그 공장을 존중)
 
   const q = useMemo(() => `date=${date}&shift=${shift}&factory=${factory}`, [date, shift, factory]);
   // 주소에 날짜·근무·공장을 남겨 링크로 공유할 수 있게 한다. 브라우저 판(해시 주소)도 ?date=…&shift=…&factory=… 를 읽고, 해시는 그대로 둔다.
@@ -38,7 +39,7 @@ export function Board(): React.ReactElement {
     const sp = new URLSearchParams(window.location.search);
     const d = sp.get('date'), sh = sp.get('shift'), f = Number(sp.get('factory'));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 첫 진입 때 주소의 값을 반영
-    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) setDate(d); if (sh === '주간' || sh === '야간') setShift(sh); if (f === 1 || f === 2) setFactory(f);
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) setDate(d); if (sh === '주간' || sh === '야간') setShift(sh); if (f === 1 || f === 2) { setFactory(f); factoryFromUrl.current = true; }
   }, []);
   useEffect(() => { window.history.replaceState(null, '', `?${q}${window.location.hash}`); }, [q]);
 
@@ -67,7 +68,6 @@ export function Board(): React.ReactElement {
     } finally { setBusy(false); }
   }
 
-  const locked = false; // 확정은 「알림을 보낸 상태」일 뿐 잠그지 않는다. 확정 뒤 고치면 그 사람에게 변경 알림이 간다.
   const byPost = useMemo(() => {
     const m = new Map<number, BoardT['assignments']>();
     for (const a of board?.assignments ?? []) { if (!m.has(a.post_id)) m.set(a.post_id, []); m.get(a.post_id)!.push(a); }
@@ -97,6 +97,16 @@ export function Board(): React.ReactElement {
   // 확정은 「월 근무표」 화면에서 달 단위로 한다. 여기서는 상태만 보여 준다.
   const session = useSession();
   const role = session?.kind === 'admin' ? session.role : undefined;
+  const myFactory = session?.kind === 'admin' ? session.factory_id : null;
+  // 라인에 누구를 세우는지는 그 공장 반장이 정한다. 관리자(팀장·담당자)는 부서 단위까지만 정하고 이 표는 보기만 한다.
+  // 결근 기록과 대체 요청은 관리자도 할 수 있다. 확정은 「알림을 보낸 상태」일 뿐 잠그지 않는다(확정 뒤 고치면 그 사람에게 변경 알림).
+  const locked = !CAN.place(role, myFactory, factory);
+  // 반장은 주소에 공장이 없으면 자기 공장 표로 연다
+  useEffect(() => {
+    if (!myFactory || factoryFromUrl.current) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 로그인 정보가 온 뒤 한 번
+    setFactory(myFactory);
+  }, [myFactory]);
 
   /** 빈 자리 전부에 대체 요청. 표에 바로 넣지 않는다. 수락한 사람이 들어간다. */
   async function requestAll(): Promise<void> {
@@ -182,11 +192,12 @@ export function Board(): React.ReactElement {
             { href: `/notice?date=${date}&shift=${shift}`, label: '배치 안내문', sub: shift === '야간' ? '오늘 야간 → 다음날 주간, 부서별' : '이 주간 근무, 부서별', blank: true },
             { href: `/api/board/export?${q}`, label: '엑셀 파일', sub: '이 표를 .xlsx로 내려받기' },
           ]} />
-          {!locked && <button onClick={requestAll} disabled={busy || vacantCount === 0} title="필요 인원보다 적은 라인마다 후보에게 대체 요청을 보냅니다" className="h-11 px-4 rounded-md border border-brand/30 bg-white text-[15px] font-semibold text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-40">빈 자리 요청 보내기{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
-          <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '그날 출근하는 사람(근무조·주간고정·임시) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>
+          <button onClick={requestAll} disabled={busy || vacantCount === 0} title="필요 인원보다 적은 라인마다 후보에게 대체 요청을 보냅니다" className="h-11 px-4 rounded-md border border-brand/30 bg-white text-[15px] font-semibold text-brand hover:border-brand hover:bg-brand-soft disabled:opacity-40">빈 자리 요청 보내기{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>
+          {!locked && <button onClick={generateDay} disabled={busy || vacantCount === 0 || board?.status === '확정'} title={board?.status === '확정' ? '확정된 표는 자동 배치하지 않습니다. 사람을 바꾸려면 직접 고치세요.' : vacantCount === 0 ? '빈 자리가 없어 채울 것이 없습니다. 라인 인원을 늘리거나 제품을 적으면 켜집니다.' : '그날 출근하는 사람(근무조·주간고정·임시) 중에서 비어 있는 라인을 숙련도·경험·형평 기준으로 채웁니다. 쉬는 조는 쓰지 않습니다.'} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold text-ink hover:border-ink-3 disabled:opacity-40">이 날 자동 배치{vacantCount > 0 ? ` ${vacantCount}` : ''}</button>}
         </div>
       </div>
 
+      {locked && session && <div role="note" className="-mt-1 rounded-lg border border-line bg-white px-4 py-2.5 text-[14px] text-ink-2"><b className="text-ink">보기 전용</b><span className="ml-2">라인 배치와 확정은 {factory}공장 반장님이 합니다. 결근 기록과 대체 요청은 여기서도 할 수 있습니다.{CAN.manage(role) ? <> 부서별 인원은 <Link href="/staffing" className="text-brand underline">인원 과부족</Link>에서 맞춥니다.</> : null}</span></div>}
       {/* 표 + 오른쪽 요약 */}
       <div className="grid gap-5 items-start lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="bg-white border border-line rounded-xl overflow-visible min-w-0">
@@ -250,7 +261,7 @@ export function Board(): React.ReactElement {
                           const away = a.home_factory_id && a.home_factory_id !== factory;
                           return (
                           <span key={a.id} className="relative">
-                            <button data-chip="person" disabled={locked} onClick={() => setPop({ kind: 'person', postId: p.id, personId: a.person_id })}
+                            <button data-chip="person" onClick={() => setPop({ kind: 'person', postId: p.id, personId: a.person_id })}
                               className={`h-8 px-3 rounded-[5px] text-sm font-semibold text-white disabled:cursor-default hover:brightness-110 ${a.source === '자동' ? 'ring-2 ring-inset ring-white/60' : a.source === '대체' ? 'ring-2 ring-inset ring-white/70' : ''}`}
                               style={{ background: a.source === '대체' ? '#2a9d6f' : groupColor(a.grp, a.work_type).ink, outline: a.source === '자동' ? '2px dashed rgba(255,255,255,.7)' : undefined, outlineOffset: '-3px' }}
                               title={`${groupColor(a.grp, a.work_type).label || a.grp}${a.source === '대체' ? ' · 대체 투입' : a.source === '자동' ? ' · 자동 배치' : ''}`}>
@@ -265,7 +276,7 @@ export function Board(): React.ReactElement {
                                 </div>
                                 <div className="border-t border-line-2">
                                   {att && <PopBtn muted onClick={() => { setPop(null); act({ action: 'attend', postId: null, personId: a.person_id, kind: null }); }}>근태 표시 지우기</PopBtn>}
-                                  <PopBtn onClick={async () => { setPop(null); const d = await act({ action: 'remove', postId: p.id, personId: a.person_id }); if (d && (d as BoardT & { stopped?: boolean }).stopped) setFlash(`${p.code} 인원이 없어 오늘은 안 돌리는 라인(부동)으로 표시했습니다. 되돌리려면 라인 번호 → 부동 해제`); }}>빼기 (다른 자리로)</PopBtn>
+                                  {!locked && <PopBtn onClick={async () => { setPop(null); const d = await act({ action: 'remove', postId: p.id, personId: a.person_id }); if (d && (d as BoardT & { stopped?: boolean }).stopped) setFlash(`${p.code} 인원이 없어 오늘은 안 돌리는 라인(부동)으로 표시했습니다. 되돌리려면 라인 번호 → 부동 해제`); }}>빼기 (다른 자리로)</PopBtn>}
                                 </div>
                               </Pop>
                             )}
@@ -335,10 +346,10 @@ export function Board(): React.ReactElement {
               : <button disabled={locked} onClick={() => setNoteEdit(true)} className={`flex-1 text-left h-8 -mx-2 px-2 rounded-md hover:bg-ground disabled:cursor-default ${board.note ? 'text-ink' : 'text-ink-3'}`}>{board.note ?? '검수 강화, 결원 대응 같은 그날의 특이 사항'}</button>}
           </div>
         )}
-        {board && !locked && board.assignments.length === 0 && board.posts.every((p) => !p.product) && (
+        {board && board.assignments.length === 0 && board.posts.every((p) => !p.product) && (
           <div className="px-5 py-4 border-t border-line-2 bg-wait-bg/40 text-[14px]">
             <span className="font-semibold text-ink">받은 근무표가 없는 날입니다.</span>
-            <span className="ml-2 text-ink-2">{CAN.manage(role) ? <><Link href="/month" className="text-brand underline">월 근무표</Link>에서 생산 계획을 올리고 「이 달 근무표 짜기」를 누르면 채워집니다. 급하면 라인의 「+」로 직접 넣을 수도 있습니다.</> : '담당자가 월 근무표를 짜면 채워집니다.'}</span>
+            <span className="ml-2 text-ink-2">{CAN.manage(role) ? <><Link href="/month" className="text-brand underline">월 근무표</Link>에 생산 계획을 올리면 {factory}공장 반장님이 라인 배치를 짭니다.</> : <><Link href="/month" className="text-brand underline">월 근무표</Link>에서 「이 달 라인 배치 짜기」를 누르면 채워집니다. 급하면 라인의 「+」로 직접 넣을 수도 있습니다.</>}</span>
           </div>
         )}
         {board?.copied_from && board.status === '초안' && board.assignments.every((a) => a.source === '복사') && (

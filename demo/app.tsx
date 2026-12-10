@@ -51,7 +51,7 @@ function DemoLogin(): React.ReactElement {
       <section className="bg-white border border-line rounded-xl p-5 flex flex-col gap-3">
         <h2 className="text-[15px] font-semibold">관리자</h2>
         <div className="flex flex-wrap gap-2">{accounts.map((a) => <button key={a.id} onClick={() => asAdmin(a.username)} className="h-11 px-4 rounded-md border border-line bg-white text-[15px] font-semibold hover:border-ink-3">{a.name} <span className="font-normal text-ink-3">· {a.role}</span></button>)}</div>
-        <p className="text-xs text-ink-3">팀장만 2공장 「결정」을 할 수 있고, 반장은 직원·설정 메뉴가 보이지 않습니다.</p>
+        <p className="text-xs text-ink-3">팀장·담당자는 생산 계획, 인원 과부족, 직원·설정을 맡고 라인 표는 보기만 합니다. 라인 배치와 확정은 각 공장 반장이 합니다.</p>
       </section>
       <section className="bg-white border border-line rounded-xl p-5 flex flex-col gap-3">
         <h2 className="text-[15px] font-semibold">근무자</h2>
@@ -153,7 +153,7 @@ export function App(): React.ReactElement {
       <div className="flex-1 lg:flex">
         <Nav />
         <div className="flex-1 min-w-0">
-          <div className="lb-no-print bg-brand-soft text-brand text-[13px]"><div className="px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center gap-x-2"><span className="font-semibold">브라우저 안에서 그대로 실행 중</span><span className="text-brand/80">2025년 8~11월 실제 표와 2026년 11월 예시 월 근무표가 들어 있고 체험판의 「오늘」은 {fmtKo(todaySeoul())}입니다. 11월 말까지는 받아 둔 표가 초안으로 들어 있고, 12월은 「월 근무표」에서 생산 계획 예시를 올린 뒤 「이 달 근무표 짜기」로 채워 볼 수 있습니다. 「현황」의 근태 점수는 체험용 예시 근태·대체 요청 기록으로 계산합니다. 새로고침하면 처음 상태로 돌아갑니다. 「나가기」로 역할을 바꿀 수 있습니다.</span></div></div>
+          <div className="lb-no-print bg-brand-soft text-brand text-[13px]"><div className="px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center gap-x-2"><span className="font-semibold">브라우저 안에서 그대로 실행 중</span><span className="text-brand/80">2025년 8~11월 실제 표와 2026년 11월 예시 월 근무표가 들어 있고 체험판의 「오늘」은 {fmtKo(todaySeoul())}입니다. 11월 말까지는 받아 둔 표가 초안으로 들어 있고, 12월은 관리자로 「월 근무표」에서 생산 계획 예시를 올린 뒤, 반장으로 바꿔 「이 달 라인 배치 짜기」로 채워 볼 수 있습니다. 「현황」의 근태 점수는 체험용 예시 근태·대체 요청 기록으로 계산합니다. 새로고침하면 처음 상태로 돌아갑니다. 「나가기」로 역할을 바꿀 수 있습니다.</span></div></div>
           <main className="px-4 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 max-w-[1280px]">{page}</main>
         </div>
       </div>

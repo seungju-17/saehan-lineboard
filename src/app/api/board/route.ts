@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { generateDay } from '@/lib/planner';
 import { type AttendanceKind, addPerson, requestVacancies, cancelRequests, proposeBoard, setAttendance, setNote, setStopped, clearVacancy, confirmBoard, findOrCreatePerson, getBoard, monthSummary, nextCandidates, removePerson, returnBoard, sendRequests, setProduct, unconfirmBoard, autoFill, setNeed, revertProposal, EDIT_ACTIONS } from '@/lib/repo';
 import type { Shift } from '@/lib/shift';
+import { COOKIE, parseSession } from '@/lib/auth';
+import { CAN, PLACE_ACTIONS, placeDenied } from '@/lib/rules';
 
 type Key = { date: string; shift: Shift; factory: number };
 function key(p: URLSearchParams | Record<string, unknown>): Key | null {
@@ -44,6 +46,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const body = await req.json() as Action & Record<string, unknown>;
   const k = key(body);
   if (!k) return NextResponse.json({ error: 'date, shift, factory' }, { status: 400 });
+  // 라인에 누구를 세우는지는 반장 몫. 관리자(팀장·담당자)는 부서 단위까지만 정하고 라인 표는 보기만 한다.
+  const s = parseSession(req.cookies.get(COOKIE)?.value);
+  if (!s) return NextResponse.json({ error: '로그인이 필요합니다' }, { status: 401 });
+  if (PLACE_ACTIONS.has(body.action) && !CAN.place(s.role, s.factory_id, k.factory)) return NextResponse.json({ error: placeDenied(k.factory) }, { status: 403 });
   const board = getBoard(k.date, k.shift, k.factory);
   let extra: Record<string, unknown> = {};
   try {

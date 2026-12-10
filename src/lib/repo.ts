@@ -355,6 +355,10 @@ export function setProduct(boardId: number, postId: number, product: string | nu
   }
 }
 export function addPerson(boardId: number, postId: number, personId: number, source = '수동', db: DB = getDb()): void {
+  // 같은 날·같은 교대에 다른 표(다른 공장 포함)에 이미 있는 사람은 넣지 않는다. 2025년 기록에는 한 사람이 두 공장에 동시에 적힌 경우가 있었다.
+  const other = db.prepare(`SELECT f.name factory, po.code FROM assignments a JOIN boards o ON o.id=a.board_id JOIN boards b ON b.id=? JOIN factories f ON f.id=o.factory_id JOIN posts po ON po.id=a.post_id
+    WHERE a.person_id=? AND o.date=b.date AND o.shift=b.shift AND o.id<>b.id LIMIT 1`).get(boardId, personId) as { factory: string; code: string } | undefined;
+  if (other) throw new Error(`이미 같은 교대에 ${other.factory} ${other.code}에 배치된 사람입니다. 그 자리에서 먼저 빼 주세요.`);
   db.prepare('INSERT INTO board_posts (board_id, post_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(boardId, postId);
   db.prepare('INSERT OR IGNORE INTO assignments (board_id, post_id, person_id, source) VALUES (?,?,?,?)').run(boardId, postId, personId, source);
   // 필요 인원보다 많이 넣었으면 오늘은 그만큼 필요한 것으로 본다 (대체·자동 투입은 빈 자리를 채우는 것이라 제외)
@@ -620,6 +624,9 @@ export function respond(tok: string, action: 'accept' | 'decline', db: DB = getD
   if (action === 'decline') { db.prepare(`UPDATE requests SET status='거절', responded_at=${now} WHERE id=?`).run(r.id); return { ok: true, message: '알겠습니다. 다음에 또 부탁드릴게요.' }; }
   const taken = db.prepare("SELECT 1 FROM requests WHERE board_id=? AND post_id=? AND status='수락'").get(r.board_id, r.post_id);
   if (taken) { db.prepare(`UPDATE requests SET status='만료', responded_at=${now} WHERE id=?`).run(r.id); return { ok: false, message: '다른 분이 먼저 수락했습니다' }; }
+  // 그 사이 같은 교대에 다른 자리(다른 공장 포함)에 들어갔으면 받지 않는다(한 사람이 두 곳에 동시에 적히지 않게)
+  const busy = db.prepare('SELECT 1 FROM assignments a JOIN boards o ON o.id=a.board_id JOIN boards b ON b.id=? WHERE a.person_id=? AND o.date=b.date AND o.shift=b.shift AND o.id<>b.id').get(r.board_id, r.person_id);
+  if (busy) { db.prepare(`UPDATE requests SET status='만료', responded_at=${now} WHERE id=?`).run(r.id); return { ok: false, message: '같은 시간에 이미 다른 자리에 배치되어 있어 이 요청은 받을 수 없습니다' }; }
   db.prepare(`UPDATE requests SET status='수락', responded_at=${now} WHERE id=?`).run(r.id);
   const b = db.prepare('SELECT date, shift, factory_id, status FROM boards WHERE id=?').get(r.board_id) as { date: string; shift: Shift; factory_id: number; status: string };
   const post = db.prepare('SELECT name FROM posts WHERE id=?').get(r.post_id) as { name: string };

@@ -95,7 +95,7 @@ export function MonthUpload({ lines, onApplied }: { lines: { factory: number; co
         <h2 className="text-[17px] font-bold">월 근무표 · 생산 계획 올리기</h2>
         <button type="button" onClick={() => XLSX.writeFile(monthTemplate(lines, nextMonth), `월근무표_양식_${nextMonth}.xlsx`)} className="text-sm text-brand hover:underline">양식 내려받기 (.xlsx)</button>
       </div>
-      <p className="text-sm text-ink-2">열은 날짜 · 교대 · 공장 · 라인 · 제품 · 인원 · 근무자입니다. 근무자까지 적으면 짜 둔 월 근무표가 그대로 들어가고, 근무자를 비우고 인원만 적으면 「생산 계획」이 되어 「월 근무표」 화면의 「이 달 근무표 짜기」로 사람을 채웁니다. 이미 확정된 날은 건너뛰고, 아직 확정하지 않은 날은 파일 내용으로 바뀝니다.</p>
+      <p className="text-sm text-ink-2">열은 날짜 · 교대 · 공장 · 라인 · 제품 · 인원 · 근무자입니다. 근무자까지 적으면 짜 둔 월 근무표가 그대로 들어가고, 근무자를 비우고 인원만 적으면 「생산 계획」이 되고, 공장마다 반장님이 「월 근무표」 화면의 「이 달 라인 배치 짜기」로 사람을 채웁니다. 이미 확정된 날은 건너뛰고, 아직 확정하지 않은 날은 파일 내용으로 바뀝니다.</p>
       <div className="flex flex-wrap items-center gap-3">
         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" aria-label="월 근무표 파일" onChange={(e) => pick(e.target.files?.[0])} className="text-sm file:mr-3 file:h-10 file:px-4 file:rounded-md file:border file:border-line file:bg-white file:text-sm file:font-semibold file:text-ink hover:file:border-ink-3" />
         <button type="button" onClick={upload} disabled={busy || !parsed?.rows.length} className="h-10 px-5 rounded-md bg-brand text-white text-[15px] font-semibold hover:bg-brand-2 disabled:opacity-40">{busy ? '올리는 중…' : '올리기'}</button>

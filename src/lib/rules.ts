@@ -60,10 +60,19 @@ export type Settings = { expiry_minutes: number; shift_hours: number; week_max_h
 export const DEFAULT_SETTINGS: Settings = { expiry_minutes: 20, shift_hours: 12, week_max_hours: 52, week_limit_warn: 0, max_consecutive_days: 6, fair_night: 1, fair_weekend: 1 };
 export const SETTING_RANGE: Record<keyof Settings, [number, number]> = { expiry_minutes: [5, 240], shift_hours: [4, 24], week_max_hours: [12, 84], week_limit_warn: [0, 1], max_consecutive_days: [2, 14], fair_night: [0, 1], fair_weekend: [0, 1] };
 
-/** 역할과 권한. 2공장 결정은 팀장만, 1공장 확정은 팀장·담당자, 직원·설정은 팀장·담당자. */
+/** 역할과 권한. 현장 방식대로 나눈다.
+ *  - 팀장·담당자(관리자): 부서 단위까지. 생산 계획 올리기, 인원 과부족·아웃소싱 요청, 직원·설정, 휴무 승인. 라인 표는 보기만 한다.
+ *  - 반장: 자기 공장의 라인 배치. 라인에 사람 넣기·빼기, 자동 배치, 그날 필요 인원·제품·부동, 월 근무표 짜기와 확정·알림.
+ *  - 결근 기록과 대체 요청(보내기·다음 후보·취소)은 둘 다 할 수 있다. 반장이 자리를 비운 날에도 결원 처리가 멈추지 않게. */
 export type Role = '팀장' | '담당자' | '반장';
 export const CAN = {
   confirm: (r: Role | undefined): boolean => r === '팀장' || r === '담당자',
   decide: (r: Role | undefined): boolean => r === '팀장',
   manage: (r: Role | undefined): boolean => r === '팀장' || r === '담당자',
+  /** 라인 배치: 반장만, 공장이 정해진 반장은 자기 공장만 */
+  place: (r: Role | undefined, accountFactory: number | null | undefined, factory: number): boolean => r === '반장' && (accountFactory == null || accountFactory === factory),
 };
+/** 오늘 배치 화면에서 반장만 할 수 있는 동작(라인에 누구를 세우는지 바꾸는 것). 나머지(결근 기록·대체 요청)는 관리자도 된다. */
+export const PLACE_ACTIONS = new Set(['product', 'add', 'remove', 'need', 'stop', 'note', 'propose', 'return', 'autofill', 'generate_day', 'confirm', 'unconfirm']);
+/** 권한이 없을 때 돌려줄 말 */
+export function placeDenied(factory: number): string { return `라인 배치는 ${factory}공장 반장님만 바꿀 수 있습니다. 관리자는 인원 과부족 화면에서 부서별 인원을 맞춰 주세요.`; }

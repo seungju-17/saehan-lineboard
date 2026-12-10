@@ -2,7 +2,7 @@
 import { getDb } from './db-shim';
 import { type AttendanceKind, type Settings, getSettings, setSettings, setNeed, listAccounts, personByPhone, personByToken, addPerson, cancelRequests, proposeBoard, requestVacancies, personSkills, setSkill, listProducts, setProductNeed, monthView, confirmMonth, pendingUnavailable, decideUnavailable, requestUnavailable, setAttendance, setNote, setStopped, allRequests, autoFill, clearVacancy, confirmBoard, findOrCreatePerson, getBoard, markRead, monthSummary, myWork, adminInbox, decideLeave, requestLeave, returnBoard, weekHoursFor, nextCandidates, people, removePerson, respond, sendRequests, setProduct, unconfirmBoard, revertProposal, EDIT_ACTIONS, hardLines, setHard } from '../src/lib/repo';
 import { todaySeoul, type Shift } from '../src/lib/shift';
-import type { LeaveKind } from '../src/lib/rules';
+import { CAN, PLACE_ACTIONS, placeDenied, type LeaveKind, type Role } from '../src/lib/rules';
 import { getStats } from '../src/lib/stats';
 import { importMonth, type MonthRow } from '../src/lib/month-import';
 import { importRoster, type RosterRow } from '../src/lib/roster-import';
@@ -10,6 +10,11 @@ import { generateDay, generateMonth } from '../src/lib/planner';
 import { staffingWeek } from '../src/lib/staffing';
 import { cancelVendorRequest, createVendorRequest, updateVendor, vendorAnswer, vendorView, type VendorGender } from '../src/lib/outsource';
 
+/** 체험판의 지금 역할. 로그인 안 했으면 담당자로 본다(/api/session과 같게). */
+function demoRole(): { role: Role; factory_id: number | null } {
+  try { const r = localStorage.getItem('lb_role'); if (r) { const o = JSON.parse(r) as { role: Role; factory_id: number | null }; return { role: o.role, factory_id: o.factory_id ?? null }; } } catch { /* 저장소 없음 */ }
+  return { role: '담당자', factory_id: null };
+}
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
 async function handle(url: string, init?: RequestInit): Promise<Response> {
@@ -25,6 +30,8 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
       if (!date || !shift || !factory) return json({ error: 'date, shift, factory' }, 400);
       const board = getBoard(date, shift, factory);
       if (method === 'GET') return json(board);
+      const me = demoRole();
+      if (PLACE_ACTIONS.has(String(body.action)) && !CAN.place(me.role, me.factory_id, factory)) return json({ error: placeDenied(factory) }, 403);
       let extra: Record<string, unknown> = {};
       const postId = Number(body.postId), personId = Number(body.personId);
       if (EDIT_ACTIONS.has(String(body.action)) && revertProposal(board.id, String(body.action))) extra = { reverted: true };
@@ -81,6 +88,7 @@ async function handle(url: string, init?: RequestInit): Promise<Response> {
     }
     if (path === '/api/month') {
       if (method === 'GET') return json({ cells: monthView(String(u.searchParams.get('month')), Number(u.searchParams.get('factory'))) });
+      { const me = demoRole(); if (!CAN.place(me.role, me.factory_id, Number(body.factory))) return json({ error: placeDenied(Number(body.factory)) }, 403); }
       if (body.action === 'generate') return json(generateMonth(String(body.month), Number(body.factory), body.mode === 'redo' ? 'redo' : 'fill'));
       if (body.action === 'confirm') return json(confirmMonth(String(body.month), Number(body.factory)));
       return json({ error: 'action' }, 400);

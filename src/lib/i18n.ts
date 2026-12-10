@@ -223,6 +223,7 @@ export const DICT: Record<string, Entry> = {
   '요청을 찾을 수 없습니다': { en: 'Request not found', vi: 'Không tìm thấy yêu cầu', ne: 'अनुरोध भेटिएन', uz: 'Soʻrov topilmadi' },
   '알겠습니다. 다음에 또 부탁드릴게요.': { en: 'OK. We may ask you another time.', vi: 'Đã rõ. Lần sau chúng tôi sẽ nhờ lại.', ne: 'ठीक छ। अर्को पटक फेरि अनुरोध गर्नेछौं।', uz: 'Tushunarli. Keyingi safar yana soʻraymiz.' },
   '다른 분이 먼저 수락했습니다': { en: 'Someone else accepted first', vi: 'Người khác đã nhận trước', ne: 'अरू कसैले पहिल्यै स्वीकार गर्नुभयो', uz: 'Boshqa kishi allaqachon qabul qildi' },
+  '같은 시간에 이미 다른 자리에 배치되어 있어 이 요청은 받을 수 없습니다': { en: 'You are already placed elsewhere at this time, so this request cannot be accepted', vi: 'Bạn đã được xếp ở vị trí khác vào giờ này nên không thể nhận yêu cầu này', ne: 'यो समयमा तपाईं अर्को ठाउँमा राखिनुभएको छ, त्यसैले यो अनुरोध स्वीकार गर्न सकिँदैन', uz: 'Bu vaqtda siz boshqa joyga qo‘yilgansiz, shuning uchun bu so‘rovni qabul qilib bo‘lmaydi' },
   '수락했습니다. 배치표에 들어갔습니다.': { en: 'Accepted. You are on the schedule.', vi: 'Đã nhận. Bạn đã được xếp vào ca.', ne: 'स्वीकार गरियो। तपाईंलाई तालिकामा राखियो।', uz: 'Qabul qilindi. Siz jadvalga qoʻshildingiz.' },
   '이미 수락한 요청입니다': { en: 'You already accepted this', vi: 'Bạn đã nhận yêu cầu này', ne: 'तपाईंले पहिल्यै स्वीकार गर्नुभयो', uz: 'Siz buni allaqachon qabul qilgansiz' },
   '마감된 요청입니다': { en: 'This request is closed', vi: 'Yêu cầu đã đóng', ne: 'यो अनुरोध बन्द भयो', uz: 'Bu soʻrov yopilgan' },
