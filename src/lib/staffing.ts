@@ -94,6 +94,7 @@ export function staffingWeek(date: string = todaySeoul(), db: DB = getDb(), toda
     for (const pid of bid ? onBoard.get(bid) ?? [] : []) {
       const p = byId.get(pid); if (!p) continue;
       if (counted.has(pid) || (!rows && p.home_factory_id === f.id && onDuty(p))) continue; // 위에서 셌다
+      if (rows?.has(pid)) continue; // 나눈 교대에서 다른 공장(또는 빼기)으로 정해진 사람은 그쪽 인원이다
       if (p.work_type === '임시') have.temps++;
       add(p.gender);
     }
